@@ -75,7 +75,15 @@ If a structured merge response fails an evidence check, the tool saves both the 
 
 Budget for **two vision requests per unique uncached photo**, plus focused inspections of ambiguous markings and a visual merge. More than 64 sightings trigger smaller merge batches and final reconciliation. Retries can increase usage. Start with a small limit to gauge costs. The command reports cache hits, token usage, and estimated charges per stage. Estimates use the [default model's standard rates](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and may differ from your bill. Other models report usage without a price estimate.
 
-**Real-world example.** A first run on nine photos of a real gym with the default settings (`gpt-6.3-astra`, no cached results) found 184 sightings across the photos. Detection, auditing, and 12 focused inspections cost an estimated **$5.32**. Including three merge requests, the estimate reached **$6.47 across 33 requests**. The run stopped during the second merge batch, so that figure excludes the remaining work to finish the inventory. Photo resolution, the number of visible items, and the amount of overlap can all affect the cost.
+**Real-world example.** With the default settings (`gpt-6.3-astra`), Forelift processed nine gym photos and consolidated 184 sightings into 89 inventory items. The estimated total was **$8.22 across 36 API requests**, including two rejected merge responses.
+
+| Run | API requests | Estimated cost |
+| --- | ---: | ---: |
+| Initial run through the interrupted second merge batch | 33 | $6.47 |
+| Resumed run using all photo checkpoints and the first merge batch | 3 | $1.75 |
+| **Total to complete the inventory** | **36** | **$8.22** |
+
+The initial run reported merge costs in aggregate, so the exact cost without the two rejected responses is unknown. Photo resolution, visible equipment, overlap between views, and retries can all affect the total.
 
 The default favors quality on crowded gym floors. Detection, visual auditing, and cross-photo matching use high reasoning effort. Auditing compares the original with numbered boxes and crops to catch missed or misplaced equipment. Focused reading uses medium effort because reasoning cannot recover a number that is absent from the pixels.
 
