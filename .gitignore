@@ -2,6 +2,8 @@
 /*.txt
 !/requirements.txt
 /docs/PLAN.md
+/docs/DESIGN_SYSTEM.md
+/docs/UI_AUDIT.md
 screenshots/
 gym-photos/*
 !gym-photos/.gitkeep
