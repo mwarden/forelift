@@ -1,6 +1,7 @@
 # Local notes, references and gym data
 /*.txt
 !/requirements.txt
+/docs/PLAN.md
 screenshots/
 gym-photos/*
 !gym-photos/.gitkeep
