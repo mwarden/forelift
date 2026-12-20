@@ -2,7 +2,6 @@
 
 import argparse
 import logging
-import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,22 +20,25 @@ def positive(value):
 
 
 def execute(parser, action):
+    def fail(message):
+        for key in configured_keys():
+            message = message.replace(key, "[redacted]")
+        parser.exit(2, f"{parser.prog}: error: {message}\n")
+
     try:
         action()
     except ValidationError as error:
+        issues = []
         for issue in error.errors(include_input=False, include_url=False, include_context=False)[
             :8
         ]:
             where = ".".join(map(str, issue["loc"])) or "document"
-            print(f"{where}: {issue['type']}", file=sys.stderr)
-        parser.error("Invalid settings, inventory or corrections. Check the fields above.")
+            issues.append(f"{where}: {issue['type']}")
+        fail("Invalid settings, inventory or corrections.\n" + "\n".join(issues))
     except OSError as error:
-        parser.error(f"File or server error: {error.strerror or type(error).__name__}")
+        fail(f"File or server error: {error.strerror or type(error).__name__}")
     except (ValueError, RuntimeError) as error:
-        message = str(error)
-        for key in configured_keys():
-            message = message.replace(key, "[redacted]")
-        parser.error(message)
+        fail(str(error))
     except KeyboardInterrupt:
         parser.exit(130, "Stopped.\n")
 

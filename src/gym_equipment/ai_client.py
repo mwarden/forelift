@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
+from time import time_ns
 
 from openai import OpenAI, OpenAIError
 from PIL import Image
@@ -96,6 +97,7 @@ class Requests:
         *,
         source: str = "",
         check: Callable[[T], None] | None = None,
+        label: str = "",
     ) -> T:
         """Validate fresh and cached results against the same evidence constraints."""
         effort = "medium" if stage == "focus" else "high"
@@ -113,21 +115,45 @@ class Requests:
         payload = [self.model, effort, instructions, schema.model_json_schema(), source, parts]
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         path = self.work / stage / (digest + ".json")
-        if not self.force and not (self.audit_only and stage == "audit") and path.is_file():
-            try:
-                raw = path.read_text(encoding="utf-8")
-                result = schema.model_validate_json(raw)
-                if check:
-                    check(result)
-                if self.client.api_key not in raw:
-                    with self._lock:
-                        self._usage[stage].cached += 1
-                    return result
-            except ValueError:
-                pass  # Recompute corrupt or obsolete entries.
+        # Progress labels must stay out of the digest. A batch can change
+        # position without changing its input or invalidating a paid result.
+        context = label or stage
+        rejected = self.work / "rejected" / stage / digest
+        if not self.force and not (self.audit_only and stage == "audit"):
+            candidates = [path] if path.is_file() else []
+            if check:
+                candidates.extend(sorted(rejected.glob("*.json"), reverse=True))
+            for candidate in candidates:
+                try:
+                    raw = candidate.read_text(encoding="utf-8")
+                    if candidate == path:
+                        result = schema.model_validate_json(raw)
+                    else:
+                        record = json.loads(raw)
+                        if not isinstance(record, dict) or "result" not in record:
+                            continue
+                        result = schema.model_validate(record["result"])
+                    if self.client.api_key in result.model_dump_json():
+                        continue
+                    if check:
+                        check(result)
+                except ValueError:
+                    continue  # A rejected result must pass all current checks before reuse.
+                if candidate != path:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    atomic_text(path, result.model_dump_json())
+                with self._lock:
+                    self._usage[stage].cached += 1
+                if label:
+                    status = "cache hit" if candidate == path else "recovered saved result"
+                    print(f"{label}: {status}.", flush=True)
+                return result
 
         for attempt in range(2):
             response = None
+            result = None
+            if label:
+                print(f"{label}: API request {attempt + 1}/2…", flush=True)
             try:
                 response = self.client.responses.parse(
                     model=self.model,
@@ -141,14 +167,16 @@ class Requests:
                     self._usage[stage].add(response.usage)
                 result = response.output_parsed
                 if not result or response.status != "completed":
-                    raise IdentificationError(f"{stage}: incomplete or refused response")
-                if check:
-                    check(result)
+                    raise IdentificationError(f"{context}: incomplete or refused response")
                 raw = result.model_dump_json()
                 if self.client.api_key in raw:
-                    raise IdentificationError(f"{stage}: rejected sensitive output")
+                    raise IdentificationError(f"{context}: rejected sensitive output")
+                if check:
+                    check(result)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_text(path, raw)
+                if label:
+                    print(f"{label}: validated and cached.", flush=True)
                 return result
             except ValueError as error:
                 if response is None:
@@ -159,13 +187,37 @@ class Requests:
                 if isinstance(error, EvidenceError):
                     reason = str(error)
                 elif isinstance(error, ValidationError):
-                    reason = "Check field values and keep every rectangle within the image."
+                    issue = error.errors(include_input=False, include_context=False)[0]
+                    location = ".".join(
+                        str(k)
+                        for k in issue["loc"]
+                        if isinstance(k, int) or k in schema.model_fields
+                    )
+                    reason = f"Invalid {location or 'response'} ({issue['type']}). Follow the supplied schema."
                 else:
                     reason = "Follow the supplied schema."
+                # Save parsed evidence only. Never write request bodies, credentials,
+                # unparsed responses, or SDK exception text into diagnostic files.
+                diagnostic = ""
+                if result is not None and check:
+                    rejected.mkdir(parents=True, exist_ok=True)
+                    saved = rejected / f"{time_ns()}-{attempt + 1}.json"
+                    record = {
+                        "stage": context,
+                        "attempt": attempt + 1,
+                        "reason": reason,
+                        "result": result.model_dump(mode="json"),
+                    }
+                    atomic_text(saved, json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+                    diagnostic = f" Saved to {saved}."
                 if attempt:
-                    raise IdentificationError(f"{stage}: invalid result twice. {reason}") from None
+                    raise IdentificationError(
+                        f"{context}: invalid result twice. {reason}{diagnostic}"
+                    ) from None
+                if label:
+                    print(f"{label}: {reason}{diagnostic} Retrying once.", flush=True)
                 instructions += f"\nCorrect the previous error. {reason}"
             except OpenAIError as error:
                 status = getattr(error, "status_code", None)
                 detail = f"HTTP {status}" if status else type(error).__name__
-                raise IdentificationError(f"{stage}: OpenAI request failed ({detail})") from None
+                raise IdentificationError(f"{context}: OpenAI request failed ({detail})") from None

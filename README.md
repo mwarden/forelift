@@ -63,11 +63,17 @@ The dry run validates settings and lists the selected filenames in processing or
 | `--force` | Bypass all caches. Expect new API charges. |
 | `--help` | Show the command reference. |
 
-If interrupted, rerun the same command. Successful stages are cached in `.work/` using photo content, instructions, schema, model settings, and stage inputs. Exact duplicates share processing. New images can require a new merge. Changing the gym name does not invalidate the photo analysis.
+If interrupted, rerun the same command **without `--force` or `--audit-only`**. Successful stages are cached in `.work/` using photo content, instructions, schema, model settings, and stage inputs. Exact duplicates share processing. New images can require a new merge. Changing the gym name leaves detection results reusable.
+
+Each merge batch reports whether it used a cached result or made an API request. If the model splits one weight set across several groups, the tool combines them locally. It keeps separate plate types, avoids adding counts across camera angles, and flags conflicting counts for a walk-through.
+
+If a structured merge response fails an evidence check, the tool saves both the reason and the parsed result under `.work/rejected/merge/` and retries once. These files contain private observations. On a later run with matching inputs, the tool checks the normal cache first, then revalidates saved results before making another request. A recovered result must pass the same checks as a new response. Unfinished stages can still incur charges.
 
 ### Quality and cost
 
 Budget for **two vision requests per unique uncached photo**, plus focused inspections of ambiguous markings and a visual merge. More than 64 sightings trigger smaller merge batches and final reconciliation. Retries can increase usage. Start with a small limit to gauge costs. The command reports cache hits, token usage, and estimated charges per stage. Estimates use the [default model's standard rates](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and may differ from your bill. Other models report usage without a price estimate.
+
+**Real-world example.** A first run on nine photos of a real gym with the default settings (`gpt-6.3-astra`, no cached results) found 184 sightings across the photos. Detection, auditing, and 12 focused inspections cost an estimated **$5.32**. Including three merge requests, the estimate reached **$6.47 across 33 requests**. The run stopped during the second merge batch, so that figure excludes the remaining work to finish the inventory. Photo resolution, the number of visible items, and the amount of overlap can all affect the cost.
 
 The default favors quality on crowded gym floors. Detection, visual auditing, and cross-photo matching use high reasoning effort. Auditing compares the original with numbered boxes and crops to catch missed or misplaced equipment. Focused reading uses medium effort because reasoning cannot recover a number that is absent from the pixels.
 

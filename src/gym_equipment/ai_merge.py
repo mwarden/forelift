@@ -3,7 +3,8 @@
 import hashlib
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
+from math import ceil
 
 from pydantic import Field
 
@@ -45,6 +46,13 @@ Multiple matches are for separate entries to enable, such as bumper-plates and w
 for mixed plates, never for alternatives. Match each item on mechanics, not appearance alone."""
 
 MAX_VISUAL_GROUP = 64
+PLATES = {"weight-plates", "bumper-plates"}
+WEIGHT_SETS = {
+    key
+    for key, entry in CATALOG.items()
+    if entry["category"] in {"Free Weights", "Fixed Weight Bars"}
+}
+CONFIDENCE_RANK = {"clear": 0, "probable": 1, "uncertain": 2}
 
 
 class Match(Record):
@@ -85,26 +93,28 @@ def _check(groups: Groups, observations: dict[str, Observation]):
     if len(used) != len(observations) or set(used) != observations.keys():
         counts = Counter(used)
         invalid = [k for k in observations if counts[k] != 1]
+        categories = sorted({observations[k].data.category for k in invalid})
         raise EvidenceError(
             "Use only the provided IDs and each one exactly once. "
-            f"Missing or repeated IDs {invalid}."
+            + (
+                f"Missing or repeated IDs in {', '.join(categories)}: {invalid}."
+                if invalid
+                else "Remove the extra, unknown IDs."
+            )
         )
-    sets = set()
-    for group in groups.groups:
-        if group.best not in group.ids or not all(group.instances):
-            raise EvidenceError("Provide a best ID from this group and remove empty instances.")
+    for index, group in enumerate(groups.groups, 1):
         catalog_ids = [m.catalog_id for m in group.matches]
+        labels = [CATALOG[k]["name"] for k in catalog_ids if k in CATALOG]
+        context = f"Group {index} ({', '.join(labels) or group.category})"
+        if group.best not in group.ids or not all(group.instances):
+            raise EvidenceError(
+                f"{context}: select a best ID from this group and remove empty instances."
+            )
         if len(set(catalog_ids)) != len(catalog_ids):
-            raise EvidenceError("List each catalog ID only once per group.")
+            raise EvidenceError(f"{context}: list each catalog ID only once.")
         for match in group.matches:
-            Mapping.model_validate(match.model_dump())
-        if any(
-            CATALOG[key]["category"] in {"Free Weights", "Fixed Weight Bars"} for key in catalog_ids
-        ):
-            slug = _slug(group)
-            if slug in sets:
-                raise EvidenceError("Combine all views of each weight set into one group.")
-            sets.add(slug)
+            if match.catalog_id not in CATALOG or match.catalog_id == "another-human":
+                raise EvidenceError(f"{context}: select only supported catalog IDs.")
         # Separate units with incompatible, well-established profiles need separate cards.
         profiles = [
             set().union(*(_ranges(observations[k]) for k in instance))
@@ -112,11 +122,81 @@ def _check(groups: Groups, observations: dict[str, Observation]):
         ]
         biggest = max(profiles, key=len)
         if any(profile - biggest for profile in profiles):
-            raise EvidenceError("Put separate machines with different stacks in separate groups.")
+            raise EvidenceError(
+                f"{context}: put machines with different stacks in separate groups."
+            )
+
+
+def _combine_set(key: str, groups: list[Group], observations: dict[str, Observation]) -> Group:
+    """Union sightings and evidence, never the counts from different angles."""
+
+    def quality(group: Group):
+        view = observations[group.best].data
+        return (
+            CONFIDENCE_RANK[view.confidence],
+            CONFIDENCE_RANK[group.confidence],
+            -view.bbox.width * view.bbox.height,
+            group.best,
+        )
+
+    ranked = sorted(groups, key=quality)
+    matches = defaultdict(list)
+    for group in ranked:
+        for match in group.matches:
+            matches[match.catalog_id].append(match)
+    combined = []
+    for catalog_id, entries in sorted(matches.items()):
+        combined.append(
+            Match(
+                catalog_id=catalog_id,
+                uncertain=any(m.uncertain for m in entries),
+                basis=" / ".join(dict.fromkeys(m.basis for m in entries if m.basis)),
+            )
+        )
+    return Group(
+        name="Weight plates" if key == "weight-plates" else CATALOG[key]["name"],
+        category="Free weights",
+        instances=[instance for g in ranked for instance in g.instances],
+        best=ranked[0].best,
+        is_set=True,
+        count_uncertain=any(g.count_uncertain for g in ranked),
+        matches=combined,
+        confidence=max((g.confidence for g in ranked), key=CONFIDENCE_RANK.get),
+        basis=" / ".join(dict.fromkeys(g.basis for g in ranked)),
+        checks=list(dict.fromkeys(task for g in ranked for task in g.checks)),
+    )
+
+
+def _consolidate(
+    groups: list[Group], observations: dict[str, Observation], label: str
+) -> list[Group]:
+    # A repeated machine mapping can represent different configurations. Only
+    # combine unambiguous catalog families, treating all plate types as one set.
+    families = defaultdict(list)
+    other = []
+    for group in groups:
+        ids = {m.catalog_id for m in group.matches}
+        if ids and (ids <= PLATES or (len(ids) == 1 and ids <= WEIGHT_SETS)):
+            families[_slug(group)].append(group)
+        else:
+            other.append(group)
+    if not any(len(values) > 1 for values in families.values()):
+        return groups
+    for key, values in sorted(families.items()):
+        if len(values) == 1:
+            other.append(values[0])
+        else:
+            group = _combine_set(key, values, observations)
+            print(f"{label}: combined {len(values)} groups for {group.name} locally.", flush=True)
+            other.append(group)
+    return other
 
 
 def _adjudicate(
-    api: Requests, observations: dict[str, Observation], proposals: list[Group] | None = None
+    api: Requests,
+    observations: dict[str, Observation],
+    label: str,
+    proposals: list[Group] | None = None,
 ) -> list[Group]:
     catalog = [entry for key, entry in CATALOG.items() if key != "another-human"]
     parts = [text("MacroFactor catalog:\n" + json.dumps(catalog, ensure_ascii=False))]
@@ -148,8 +228,9 @@ for each proposal. Preserve every original ID and merge duplicate groups across 
         instructions,
         parts,
         check=lambda value: _check(value, observations),
+        label=label,
     )
-    return result.groups
+    return _consolidate(result.groups, observations, label)
 
 
 def _weights(views: list[Observation], checks: list[str]) -> list[Weight]:
@@ -199,7 +280,7 @@ def _stack(views: list[Observation], checks: list[str]) -> Stack:
 
 def _slug(group: Group):
     ids = sorted(m.catalog_id for m in group.matches)
-    if set(ids) & {"weight-plates", "bumper-plates"}:
+    if set(ids) & PLATES:
         return "weight-plates"
     return "-".join(ids) or re.sub("[^a-z0-9]+", "-", group.name.lower()).strip("-") or "item"
 
@@ -253,11 +334,14 @@ def merge(api: Requests, observations: dict[str, Observation]) -> list[Item]:
         observations, key=lambda k: (observations[k].data.category, observations[k].data.name, k)
     )
     proposed = []
-    if len(keys) > MAX_VISUAL_GROUP:
-        for start in range(0, len(keys), MAX_VISUAL_GROUP):
+    batches = ceil(len(keys) / MAX_VISUAL_GROUP)
+    if batches > 1:
+        for number, start in enumerate(range(0, len(keys), MAX_VISUAL_GROUP), 1):
             batch = {k: observations[k] for k in keys[start : start + MAX_VISUAL_GROUP]}
-            proposed.extend(_adjudicate(api, batch))
-    groups = _adjudicate(api, observations, proposed)
+            label = f"merge batch {number}/{batches} ({len(batch)} sightings)"
+            proposed.extend(_adjudicate(api, batch, label))
+    label = "merge final reconciliation" if proposed else "merge batch 1/1"
+    groups = _adjudicate(api, observations, f"{label} ({len(keys)} sightings)", proposed)
     collisions = Counter(_slug(g) for g in groups)
     items = []
     for group in groups:
