@@ -92,15 +92,19 @@ Budget for two full-photo requests per unique uncached image, **up to nine indep
 
 The command reports cache hits, token usage, and estimated charges per stage. Estimates use the [default model's standard rates](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and may differ from your bill. Other models report usage without a price estimate.
 
-**Historical example.** Before regional surveys and individual station reviews were added, Forelift processed nine gym photos with `gpt-6.3-astra` and consolidated 184 sightings into 89 inventory items. The estimated total was **$8.22 across 36 API requests**, including two rejected merge responses. The current pipeline makes additional calls and has no measured full-run cost yet.
+**Real-world example.** Processing nine photos of one gym with the default settings (`gpt-6.3-astra`, concurrency 3) cost an estimated **$17.51 across 116 API requests**, or about **$1.95 per photo**. No stage used a saved checkpoint. Forelift reconciled 183 sightings into 73 inventory items and reviewed 30 station groups. The audit found no markings that warranted a separate label inspection.
 
-| Run | API requests | Estimated cost |
-| --- | ---: | ---: |
-| Initial run through the interrupted second merge batch | 33 | $6.47 |
-| Resumed run using all photo checkpoints and the first merge batch | 3 | $1.75 |
-| **Total to complete the inventory** | **36** | **$8.22** |
+| Stage | API requests | Input tokens | Output tokens | Estimated cost |
+| --- | ---: | ---: | ---: | ---: |
+| Full-photo detection | 9 | 26,076 | 55,981 | $2.45 |
+| Regional surveys | 34 | 126,640 | 104,778 | $5.20 |
+| Visual audit | 9 | 165,938 | 45,157 | $3.13 |
+| Cross-photo merge | 4 | 197,710 | 29,666 | $2.72 |
+| Station mechanics | 30 | 112,664 | 12,467 | $1.40 |
+| Catalog comparison | 30 | 336,950 | 10,321 | $2.61 |
+| **Total** | **116** | **965,978** | **258,370** | **$17.51** |
 
-The initial run reported merge costs in aggregate, so the exact cost without the two rejected responses is unknown. Photo resolution, visible equipment, overlap between views, and retries can all affect the total.
+An earlier version processed the same photos for an estimated **$8.22 across 36 requests**, including two rejected merge responses. That version lacked regional surveys and individual station reviews. The cost per photo varies with resolution, equipment density, overlap between views, and retries.
 
 The default uses high reasoning effort for surveys, audits, merging, and station reviews. Focused reading uses medium effort because reasoning cannot recover a number that is absent from the pixels. A model override must support the relevant [image inputs](https://developers.openai.com/api/docs/guides/images-vision), reasoning options, and [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs).
 
