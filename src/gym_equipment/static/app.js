@@ -13,7 +13,7 @@ function normalize(text) {
 }
 const cards = all(".card").map(card => ({
   card,
-  names: normalize(all("h3, .brand-note, .app-name, .alternative-name", card)
+  names: normalize(all("h3, .brand-note, .app-name, .alternative-name, .exercise-name", card)
     .map(el => el.textContent).join(" ")),
 }));
 function filterGallery() {
@@ -73,6 +73,12 @@ function navigate() {
   }
 }
 window.addEventListener("hashchange", navigate);
+// A second visit to the same card can follow a filter change. Its hash won't change.
+for (const link of all("#exercise-guide a")) {
+  link.addEventListener("click", () => {
+    if (location.hash === link.hash) navigate();
+  });
+}
 navigate();
 
 // A completed row is valid only while its displayed instructions are unchanged.
@@ -117,7 +123,10 @@ function wireProgress(panel) {
   }
   const key = box => JSON.stringify(["equipment", gym, sample, panel.id, box.dataset.id]);
   for (const box of boxes) {
-    const signature = box.closest(".row").querySelector(".row-body").textContent.trim();
+    // Exercise evidence can change without affecting the entry instructions.
+    const body = box.closest(".row").querySelector(".row-body").cloneNode(true);
+    body.querySelector(".exercises")?.remove();
+    const signature = body.textContent.trim();
     const previous = storage(db => db.getItem(key(box)));
     box.checked = previous === signature;
     if (previous && !box.checked) storage(db => db.removeItem(key(box)));

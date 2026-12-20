@@ -8,6 +8,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from .ai_client import IdentificationError, Requests
+from .ai_consistency import final_review
 from .ai_merge import Group, assemble, merge
 from .ai_station import StationReview, review_station
 from .ai_vision import Observation, inspect_photo
@@ -106,6 +107,7 @@ def run(
         groups = merge(api, observations, photos)
         reviews = _review(api, groups, observations, photos, concurrency)
         items = assemble(groups, observations, reviews)
+        items = final_review(api, items, groups, reviews, observations, photos, concurrency)
         return Inventory(photos=[p.name for p in paths], items=items)
     except ValidationError:
         raise IdentificationError("Final inventory failed validation") from None

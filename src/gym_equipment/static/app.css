@@ -94,6 +94,37 @@ nav a[aria-current] { color: var(--accent); border-color: currentColor; }
 nav .count, .badge { background: #ffedd1; color: var(--amber); }
 .heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .85rem; margin: clamp(1.4rem, 3.5vw, 2.9rem) 0 1.25rem; }
 #result-count { color: var(--muted); font-size: .95rem; font-variant-numeric: tabular-nums; }
+#exercise-guide { background: white; border: 1px solid #c3dbce; border-radius: .75rem; margin-bottom: .85rem; }
+#exercise-guide summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .8rem 1rem;
+  border-radius: .7rem;
+  color: var(--accent);
+  background: var(--mint);
+  font-weight: 700;
+  cursor: pointer;
+}
+#exercise-guide summary::-webkit-details-marker { display: none; }
+#exercise-guide summary span { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .85rem; }
+#exercise-guide small { font-size: .88rem; font-weight: 500; }
+#exercise-guide[open] summary { border-radius: .75rem .75rem 0 0; }
+#exercise-guide[open] summary .icon { transform: rotate(180deg); }
+#exercise-guide > .hint { padding: .85rem 1rem 0; }
+.exercises { margin-top: .85rem; }
+.exercises ul { margin: 0; padding: 0; list-style: none; }
+.exercises li + li { margin-top: .5rem; }
+.exercise-name { margin-right: .25rem; }
+#exercise-guide ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+  gap: .75rem 1.5rem;
+  padding: 0 1rem .75rem;
+}
+#exercise-guide li { margin: 0; border-top: 1px solid var(--line); padding-top: .75rem; }
+#exercise-guide a { min-height: 2.5rem; }
 .filters { display: flex; align-items: center; gap: .85rem; }
 .filters label { position: relative; display: flex; align-items: center; min-width: 0; }
 .search { flex: 1; }
@@ -277,6 +308,7 @@ dialog::backdrop { background: #081412cc; }
 
 @media (hover: hover) {
   .hotspot:hover:not(.selected) { fill: #fff4; }
+  #exercise-guide summary:hover { background: #d6ebdf; }
   a:hover { color: #00392f; text-decoration: underline; text-underline-offset: .2rem; }
   .brand:hover, nav a:hover { text-decoration: none; }
   .actions button:enabled:hover, .entry-filters button:enabled:hover, .neighbor:hover, #close-viewer:hover, #clear:hover { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

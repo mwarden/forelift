@@ -4,7 +4,7 @@
 
 Planning a workout on vacation or sizing up a gym before you join? Forelift turns gym photos into an illustrated equipment guide and a checklist for setting up a [MacroFactor Workouts gym profile](https://help.macrofactorapp.com/en/articles/300-set-up-your-gym-profiles).
 
-Find a machine by its familiar name, see the corresponding MacroFactor entry, or tap another machine in the same room photo. The guide shows what you can plan around before you arrive. A rack of dumbbells can establish availability even if none of the weight markings are readable. You make the changes in MacroFactor yourself.
+Search by exercise or equipment name, see the corresponding MacroFactor entry, or tap another machine in the same room photo. The guide shows what you can plan around before you arrive. A rack of dumbbells can establish availability even if none of the weight markings are readable. You make the changes in MacroFactor yourself.
 
 ![Sample guide showing a highlighted flat bench and squat rack with close-ups](docs/gallery.webp)
 
@@ -17,7 +17,7 @@ uv sync --locked
 uv run build_app --sample --serve
 ```
 
-Open [the preview](http://127.0.0.1:8000/) and stop it with Ctrl+C. Try searching for **Power Rack** and then tap the bench in the room photo. Compare the 25 lb dumbbells in the gallery with the checklist. That size is inferred, so the checklist leaves it out.
+Open [the preview](http://127.0.0.1:8000/) and stop it with Ctrl+C. Open **Exercise availability** and follow **Lat pulldown** to see how a confirmed exercise can have a tentative catalog match. Try searching for **Power Rack** and then tap the bench in the room photo. Compare the 25 lb dumbbells in the gallery with the checklist. That size is inferred, so the checklist leaves it out.
 
 The [sample inventory](src/gym_equipment/sample/equipment.json) and two original synthetic room images are included. The demo ignores local inventory and corrections. Every build, including the demo, replaces the generated site and summary. Rebuild your own guide before publishing it.
 
@@ -70,29 +70,32 @@ If interrupted, rerun the same command **without `--force` or `--audit-only`**. 
 
 Each merge batch reports whether it used a cached result or made an API request. If the model splits one weight set across several groups, the tool combines them locally. It keeps separate plate types, avoids adding counts across camera angles, and flags conflicting counts for a walk-through.
 
-If a structured merge or station response fails an evidence check, the tool saves both the reason and the parsed result under `.work/rejected/<stage>/` and retries once. These files contain private observations. On a later run with matching inputs, the tool checks the normal cache first, then revalidates saved results before making another request. A recovered result must pass the same checks as a new response. Unfinished stages can still incur charges.
+If a merge, station, or consistency response fails an evidence check, the tool saves both the reason and the parsed result under `.work/rejected/<stage>/` and retries once. These files contain private observations. On a later run with matching inputs, the tool checks the normal cache first, then revalidates saved results before making another request. A recovered result must pass the same checks as a new response. Unfinished stages can still incur charges.
 
 ### How identification works
 
 1. **Survey the scene.** Inspect the full photo and overlapping regions independently. The audit compares their findings against the original, a numbered overlay, and close-ups. It accounts for mirrors and repeated objects. A separate pass revisits potentially readable markings.
 2. **Reconcile views.** Compare room layouts, landmarks, and crops across photos. Group angles of a physical station together, preserve distinct exercise positions, and exclude incidental storage. A possible extra item cannot erase a clear sighting.
 3. **Inspect machines.** Review every selectorized, plate-loaded, and cable station group, plus unclear racks, benches, platforms, and cardio stations. The first review sees the room and enlarged crops for all angles without earlier guesses. It traces contact points, pivots, cables, and resistance paths. The next compares the evidence with the catalog. A plausible alternative stays separate from the leading match.
+4. **Check the final inventory.** Compare the earlier functional names with the working parts, catalog candidates, and original photos. A distinctive arrangement can establish a machine’s function even if part of the cable is hidden. Review overlapping boxes together when possible. Combine records only for the same physical unit and keep the supporting views. Exclude clear false detections such as reflections off wall trim. Each decision and its evidence stay in the private consistency checkpoints.
 
-Only visible evidence supports an exact weight, brand, or stack range. An exercise that cannot be identified stays unresolved. Equipment missing from the photos may still be available at the gym.
+Forelift rates the exercise, equipment family, and specific MacroFactor match separately. For example, a seat, thigh pads, and an overhead bar may establish a **lat pulldown** even if the photos leave the attachment type uncertain. A stack enclosure on its own cannot establish the exercise. Only visible evidence supports an exact weight, brand, or stack range. Equipment missing from the photos may still be available at the gym.
 
 ### Compare two runs
 
 With an existing `equipment.json`, run `uv run identify_equipment --benchmark`. This is a live run with normal caching. Forelift checks the filenames and available photo fingerprints, saves the previous inventory under `.work/baselines/<digest>/`, and replaces `equipment.json` only on success. If interrupted, repeat the same command. Rebuild the guide after it finishes.
 
-Both inventories are scored under the current rules, before manual corrections. Compare newly confirmed and lost matches against the photos. The counts also track readable weights, stack coverage, and verification tasks. More matches alone cannot establish higher accuracy.
+Both inventories are scored under the current rules, before manual corrections. Compare newly confirmed and lost matches against the photos. The counts also track readable weights, stack coverage, verification tasks, and distinct exercises at each confidence level. Older inventories show **not recorded** for exercises. More matches alone cannot establish higher accuracy.
+
+For a different gym, start with a fresh inventory. Run the installed commands from a separate working directory with its own `.env` and `PHOTOS_DIR`. Relative photo paths start in that directory. This keeps the two gyms’ inventories, caches, corrections, and sites separate. Use `--benchmark` on subsequent runs with the same photos.
 
 ### Quality and cost
 
-Budget for two full-photo requests per unique uncached image, **up to nine independent regional requests per photo**, focused label inspections, and a visual merge. Each reviewed station group adds **two requests**. For a 1360 × 1020 photo, Forelift surveys four overlapping regions. Very small images skip tiling. More than 64 sightings trigger smaller merge batches and final reconciliation. Retries can increase usage.
+Budget for two full-photo requests per unique uncached image, **up to nine independent regional requests per photo**, focused label inspections, and a visual merge. Each reviewed station group adds **two requests**. The final consistency review adds one request per batch of up to 20 items, usually capped at 64 sightings to keep related views together. For a 1360 × 1020 photo, Forelift surveys four overlapping regions. Very small images skip tiling. More than 64 sightings trigger smaller merge batches and final reconciliation. Retries can increase usage.
 
 The command reports cache hits, token usage, and estimated charges per stage. Estimates use the [default model's standard rates](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and may differ from your bill. Other models report usage without a price estimate.
 
-**Real-world example.** Processing nine photos of one gym with the default settings (`gpt-6.3-astra`, concurrency 3) cost an estimated **$17.51 across 116 API requests**, or about **$1.95 per photo**. No stage used a saved checkpoint. Forelift reconciled 183 sightings into 73 inventory items and reviewed 30 station groups. The audit found no markings that warranted a separate label inspection.
+**Real-world example before the final consistency review was added.** Processing nine photos of one gym with the default settings (`gpt-6.3-astra`, concurrency 3) cost an estimated **$17.51 across 116 API requests**, or about **$1.95 per photo**. No stage used a saved checkpoint. Forelift reconciled 183 sightings into 73 inventory items and reviewed 30 station groups. The audit found no markings that warranted a separate label inspection. The new consistency requests are additional and have no measured cost in this example.
 
 | Stage | API requests | Input tokens | Output tokens | Estimated cost |
 | --- | ---: | ---: | ---: | ---: |
@@ -106,7 +109,7 @@ The command reports cache hits, token usage, and estimated charges per stage. Es
 
 An earlier version processed the same photos for an estimated **$8.22 across 36 requests**, including two rejected merge responses. That version lacked regional surveys and individual station reviews. The cost per photo varies with resolution, equipment density, overlap between views, and retries.
 
-The default uses high reasoning effort for surveys, audits, merging, and station reviews. Focused reading uses medium effort because reasoning cannot recover a number that is absent from the pixels. A model override must support the relevant [image inputs](https://developers.openai.com/api/docs/guides/images-vision), reasoning options, and [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs).
+The default uses high reasoning effort for surveys, audits, merging, station reviews, and the consistency review. Focused reading uses medium effort because reasoning cannot recover a number that is absent from the pixels. A model override must support the relevant [image inputs](https://developers.openai.com/api/docs/guides/images-vision), reasoning options, and [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs).
 
 ## Step 2 — Build the guide
 
@@ -117,7 +120,7 @@ uv run build_app --serve
 
 Either command builds the site offline from the inventory and the photos. The second also starts a localhost preview. Use `--port 8080` for another port. No credentials, hosted database, or frontend build tools are required.
 
-- **Gallery** groups equipment by function and shows stronger identifications first. Search by name, brand, or MacroFactor entry. Select the full photo to explore nearby equipment or the close-up to enlarge it.
+- **Gallery** groups equipment by function and shows stronger identifications first. Search by exercise, equipment name, brand, or MacroFactor entry. Expand **Exercise availability** to see the evidence for each exercise and jump to the equipment that supports it. The list covers representative exercises visible in the photos. An older inventory needs a new identification run to add exercise evidence. Select the full photo to explore nearby equipment or the close-up to enlarge it.
 - **Checklist** follows the app's category and row order. Choose **Confirmed** to plan with equipment supported by clear evidence. **To review** includes probable matches, possible matches, and unresolved stations. Probable means one candidate has stronger support. Possible means the evidence leaves competing explanations open. Copy, print, progress, and reset apply to the visible rows. Configuration is shown separately, so a confirmed machine can still have an unknown stack. Several machines can share one app entry, and one plate collection can require separate bumper and conventional plate entries.
 - **Verify in person** groups questions about equipment identity separately from configuration details. The guide keeps accessories without a catalog match in the gallery and skips routine counts and model-number checks. If a stack is unreadable, try **Scan with AI** in the machine editor or inspect the labels yourself.
 
@@ -136,6 +139,8 @@ cp -n corrections.json.example corrections.json
 The example shows how to confirm a cable machine's mapping and stack and replace an inferred dumbbell weight with a verified pair. **Replace or remove both sample entries before rebuilding your own guide.** Use item IDs from your `equipment.json` as keys under `items`. Use IDs from the [catalog](src/gym_equipment/catalog.json) for `catalog_id`. To exclude photos, list their filenames in `exclude_photos`, for example `["room-01.jpg"]`.
 
 Run `uv run build_app --serve` again. The builder replaces only the top-level item fields you specify. When editing a list or the stack, supply the entire replacement value. Keep unresolved checks and remove resolved ones. An explicit `"checks": []` clears the list. A replacement `mappings` list also clears old alternatives unless you supply a new `alternatives` list. For tentative matches, use `"level": "probable"` or `"level": "possible"`. An omitted level defaults to confirmed. Existing `"uncertain": true` mappings are read as possible when no level is set. A manually verified weight can use `{"value": 25, "unit": "lb", "count": 2, "source": "confirmed"}`.
+
+To correct exercises, replace the item’s `movements` list. Each exercise needs a `name`, a `level` (`confirmed`, `probable`, or `possible`), a short visual `basis`, and a `views` list containing one or more of that item’s sighting IDs. The [sample inventory](src/gym_equipment/sample/equipment.json) shows the format. Review exercises separately if you change a machine’s identity. An empty list removes its exercises.
 
 For visual corrections, copy the item's `sightings` array and edit the relevant `bbox` or optional `polygon`. Keep the same photo and detection IDs. Coordinates are percentages of the upright image measured from the top left. The rectangle uses `x`, `y`, `width`, and `height`. A polygon is an ordered list of `[x, y]` points. To select a different view, set `best_photo` and optionally `best_detection_id`. Summary fields such as the top-level `bbox` are derived from the sightings.
 

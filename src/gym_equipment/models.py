@@ -28,6 +28,7 @@ Level = Literal["confirmed", "probable", "possible"]
 LEVELS = get_args(Level)
 AVAILABILITY = {"clear": "confirmed", "probable": "probable", "uncertain": "possible"}
 MACHINES = {"Selectorized machines", "Plate-loaded machines", "Cable stations"}
+STACK_CHECK = "Read the stack start, end and increment or use Scan with AI in MacroFactor."
 Positive = Annotated[float, Field(gt=0)]
 Text = Annotated[str, Field(min_length=1)]
 
@@ -54,6 +55,9 @@ class Sighting(Record):
     photo: Text
     bbox: Box
     polygon: list[tuple[float, float]] = []
+    observed_name: str = ""
+    observed_confidence: Confidence | None = None
+    observed_basis: str = ""
 
     @field_validator("polygon", mode="wrap")
     @classmethod
@@ -135,6 +139,19 @@ class Stack(Record):
     adjustments: list[Text] = []
 
 
+class Movement(Record):
+    """An activity supported by visible equipment, independent of the catalog."""
+
+    name: Text
+    level: Level
+    basis: Text
+    views: list[Text] = Field(min_length=1)
+
+    @property
+    def key(self) -> str:
+        return " ".join(self.name.casefold().replace("-", " ").split())
+
+
 class Item(Record):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     name: Text
@@ -145,6 +162,7 @@ class Item(Record):
     stack: Stack = Stack()
     mappings: list[Mapping] = []
     alternatives: list[Candidate] = []
+    movements: list[Movement] = []
     sightings: list[Sighting] = Field(min_length=1)
     best_photo: Text
     best_detection_id: str = ""
@@ -176,6 +194,10 @@ class Item(Record):
             raise ValueError("Duplicate mapping")
         if self.alternatives and (len(self.mappings) != 1 or not self.mappings[0].uncertain):
             raise ValueError("Alternatives require one tentative primary match")
+        refs = {s.detection_id for s in self.sightings}
+        for movement in self.movements:
+            if not set(movement.views) <= refs:
+                raise ValueError("An exercise must cite sightings of its own equipment")
         _ = self.best  # Validate the selected sighting before rendering.
         # Explicit lists include manual corrections and reviewed decisions to
         # skip redundant checks. Fill defaults only for inventories missing them.
@@ -192,7 +214,11 @@ class Item(Record):
         elif unresolved or self.alternatives:
             names = [CATALOG[m.catalog_id]["name"] for m in unresolved + self.alternatives]
             checks.append("Confirm whether this is " + " or ".join(names) + ".")
-        elif not self.mappings and self.category in MACHINES:
+        elif (
+            not self.mappings
+            and self.category in MACHINES
+            and not any(m.level == "confirmed" for m in self.movements)
+        ):
             checks.append("Identify the movement from the exercise diagram or working parts.")
         elif self.mappings and self.confidence != "clear":
             checks.append(f"Confirm the equipment type. {self.basis}")
@@ -202,11 +228,10 @@ class Item(Record):
             and (self.category == "Selectorized machines" or "stack_ranges" in editors)
             and not any("stack" in question.lower() for question in self.checks)
         ):
-            stack = "Read the stack start, end and increment or use Scan with AI in MacroFactor."
             if not self.mappings and checks:
-                checks[0] += " " + stack
+                checks[0] += " " + STACK_CHECK
             else:
-                checks.append(stack)
+                checks.append(STACK_CHECK)
         if "base_weight" in editors:
             checks.append("Check the starting resistance before entering the base weight.")
         if "inventory" in editors:

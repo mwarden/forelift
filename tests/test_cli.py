@@ -1,7 +1,11 @@
+import json
 import subprocess
 import sys
 from pathlib import Path
 
+from gym_equipment.benchmark import comparison
+from gym_equipment.builder import HERE
+from gym_equipment.models import Inventory
 from gym_equipment.settings import Settings, resolve_key
 
 
@@ -47,3 +51,32 @@ def test_commands(tmp_path, monkeypatch):
     monkeypatch.setenv("UNITS", "invalid")
     assert invoke("identify_equipment", "--dry-run").returncode == 2
     assert invoke("identify_equipment", "--limit", "0").returncode == 2
+
+
+def test_benchmark_counts_distinct_exercises_and_marks_legacy_data():
+    raw = json.loads((HERE / "sample/equipment.json").read_text())
+    for item in raw["items"]:
+        item.pop("movements", None)
+    legacy = Inventory.model_validate(raw)
+    for item in raw["items"]:
+        item["movements"] = []
+    empty = Inventory.model_validate(raw)
+    report = comparison(legacy, empty)
+    for level in ("Confirmed", "Probable", "Possible"):
+        assert f"{level} exercises · not recorded → 0" in report
+
+    first, second = raw["items"][:2]
+    for item, name, level in [
+        (first, "Pull-up", "possible"),
+        (second, "Pull up", "confirmed"),
+        (first, "Lat pulldown", "probable"),
+        (first, "Seated row", "possible"),
+    ]:
+        view = item["sightings"][0]["detection_id"]
+        item["movements"].append(
+            {"name": name, "level": level, "basis": "Visible handle.", "views": [view]}
+        )
+    report = comparison(empty, Inventory.model_validate(raw))
+    for level in ("Confirmed", "Probable", "Possible"):
+        assert f"{level} exercises · 0 → 1" in report
+    assert "Newly confirmed · none" in report

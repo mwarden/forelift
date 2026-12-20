@@ -208,6 +208,102 @@ def test_alternative_match_is_searchable_without_adding_an_entry(site, tmp_path,
     expect(checklist.get_by_text("Also possible · Seated Cable Row")).to_be_visible()
 
 
+def inventory_without_exercises():
+    inventory = json.loads((HERE / "sample/equipment.json").read_text())
+    for item in inventory["items"]:
+        item.pop("movements", None)
+    return inventory
+
+
+@pytest.fixture
+def exercise_site(site, tmp_path, monkeypatch):
+    inventory = inventory_without_exercises()
+    items = {item["id"]: item for item in inventory["items"]}
+    items["lat-pulldown"]["movements"] = [
+        {
+            "name": "Vertical pull",
+            "level": "confirmed",
+            "basis": "A bar hangs from the high cable above the seat.",
+            "views": ["studio-1"],
+        }
+    ]
+    items["power-rack"]["movements"] = [
+        {
+            "name": "Vertical pull",
+            "level": "probable",
+            "basis": "The upper crossbar looks like a pull-up bar.",
+            "views": ["strength-1"],
+        },
+        {
+            "name": "Inverted row",
+            "level": "possible",
+            "basis": "The lower bar supports are partly hidden.",
+            "views": ["strength-1"],
+        },
+    ]
+    (tmp_path / "equipment.json").write_text(json.dumps(inventory))
+    monkeypatch.setenv("PHOTOS_DIR", str(HERE / "sample/photos"))
+    build(tmp_path)
+    site.goto("/")
+    return site
+
+
+def test_exercise_guide_and_search_are_independent_of_catalog_matches(exercise_site):
+    site = exercise_site
+    index = site.locator("#exercise-guide")
+    summary = index.locator("summary")
+    expect(summary).to_contain_text("1 of 2 confirmed")
+    summary.press("Enter")
+    expect(index.get_by_role("listitem")).to_have_count(2)
+    expect(index.get_by_text("A bar hangs from the high cable above the seat.")).to_be_visible()
+    expect(index.get_by_role("link", name="Squat rack (Probable)")).to_be_visible()
+    for width in (1440, 320):
+        site.set_viewport_size({"width": width, "height": 800})
+        assert site.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    search = site.get_by_role("searchbox")
+    search.fill("partly hidden")
+    expect(site.locator("#no-matches")).to_be_visible()
+    search.fill("INVERTED-ROW")
+    expect(site.locator("article:visible h3")).to_have_text(["Squat rack"])
+    expect(site.locator("#item-power-rack .exercises")).to_contain_text("Possible")
+    site.get_by_label("Verify only").check()
+    expect(site.locator("#no-matches")).to_be_visible()
+    source = index.get_by_role("link", name="Lat pulldown")
+    source.tap()
+    card = site.locator("#item-lat-pulldown")
+    expect(card).to_be_focused()
+    expect(card.locator(".exercises")).to_contain_text("Vertical pull Confirmed")
+    expect(card.locator(".mapping")).to_contain_text("Uncertain match")
+    # The same fragment must still reveal the card after another filter change.
+    site.get_by_label("Category").select_option("Free weights")
+    source.press("Enter")
+    expect(card).to_be_focused()
+    expect(site.get_by_label("Category")).to_have_value("")
+
+
+def test_exercise_evidence_does_not_change_checklist_progress(exercise_site, tmp_path):
+    site = exercise_site
+    site.locator('nav a[href="#checklist"]').click()
+    checklist = site.locator("#checklist")
+    expect(checklist.get_by_role("checkbox")).to_have_count(6)
+    lat = checklist.get_by_role("checkbox", name="Pin-Loaded Cable Lat Pulldown")
+    expect(lat).to_have_accessible_description("Possible Stack recorded")
+    expect(checklist.locator(".exercises")).to_contain_text("Vertical pull Confirmed")
+    checklist.get_by_role("button", name="Copy as text").click()
+    expect(site.locator("#copy-status")).to_have_text("Checklist copied.")
+    text = site.evaluate("navigator.clipboard.readText()")
+    assert "Exercise · Vertical pull (Confirmed)" in text
+    assert "[ ] Vertical pull" not in text
+    lat.check()
+    # An older inventory without exercise evidence still has identical entry instructions.
+    (tmp_path / "equipment.json").write_text(json.dumps(inventory_without_exercises()))
+    build(tmp_path)
+    site.goto("/index.html#checklist")
+    expect(lat).to_be_checked()
+    expect(site.locator("#exercise-guide")).to_have_count(0)
+
+
 @pytest.mark.parametrize(("width", "height"), [(390, 844), (1440, 900)])
 def test_layout_and_print(sample, width, height):
     page = sample

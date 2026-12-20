@@ -9,6 +9,7 @@ from .models import (
     CATALOG,
     CATEGORIES,
     LEVELS,
+    STACK_CHECK,
     Inventory,
     Item,
     Mapping,
@@ -132,6 +133,31 @@ def _alternatives(items: list[Item]) -> list[dict]:
     return list(choices.values())
 
 
+def movements(items: list[Item], *, include_sources: bool = True) -> list[dict]:
+    """List distinct exercises and their supporting equipment, strongest evidence first."""
+    # Rank only the evidence for the exercise. A clear movement can come from
+    # an unidentified machine, and a known machine may have no visible movement.
+    evidence = sorted(
+        ((m, item) for item in items for m in item.movements),
+        key=lambda pair: (LEVELS.index(pair[0].level), pair[0].name.casefold(), pair[1].id),
+    )
+    by_name = {}
+    for movement, item in evidence:
+        key = movement.key
+        availability = movement.level.capitalize()
+        if key not in by_name:
+            by_name[key] = {
+                "name": movement.name,
+                "availability": availability,
+                "basis": movement.basis,
+            }
+        if include_sources:
+            sources = by_name[key].setdefault("sources", [])
+            if not any(source["id"] == item.id for source in sources):
+                sources.append({"id": item.id, "name": item.name, "availability": availability})
+    return list(by_name.values())
+
+
 def _configuration(item: Item, entry: dict) -> str:
     editor = entry["editor"]
     if editor == "stack_ranges":
@@ -188,6 +214,7 @@ def checklist(items: list[Item], units: str):
             "configuration": configuration,
             "basis": (matches[0][1].basis or sources[0].basis) if uncertain else "",
             "alternatives": _alternatives(sources) if uncertain else [],
+            "movements": movements([item for item, _ in matches]) if uncertain else [],
             "lines": lines,
             "sources": [{"id": i.id, "name": i.name} for i, _ in matches],
         }
@@ -202,9 +229,14 @@ def checklist(items: list[Item], units: str):
                 "configuration": "No catalog entry established",
                 "basis": item.basis,
                 "alternatives": _alternatives([item]),
+                "movements": movements([item]),
                 "lines": ["No entry to enable yet."],
                 "sources": [{"id": item.id, "name": item.name}],
             }
+
+
+def _movement_text(movement: dict) -> str:
+    return f"{movement['name']} ({movement['availability']}) — {movement['basis']}"
 
 
 def _plain_text(row: dict) -> str:
@@ -216,6 +248,8 @@ def _plain_text(row: dict) -> str:
         lines.append("    " + row["basis"])
     for alt in row["alternatives"]:
         lines.append(f"    Alternative · {alt['name']} — {alt['basis']}")
+    for movement in row["movements"]:
+        lines.append("    Exercise · " + _movement_text(movement))
     return "\n".join(lines)
 
 
@@ -239,6 +273,7 @@ def guide(
             "brand": item.brand_model_note,
             "confidence": item.confidence,
             "availability": AVAILABILITY[item.confidence].capitalize(),
+            "movements": movements([item], include_sources=False),
             "alternatives": _alternatives([item]),
             "basis": item.basis,
             "facts": facts(item, units),
@@ -264,7 +299,7 @@ def guide(
                     "crop": card["crop"],
                     "text": task,
                     "priority": "Identify equipment"
-                    if n == 0 and needs_id
+                    if n == 0 and needs_id and task != STACK_CHECK
                     else "Configure equipment",
                 }
             )
@@ -279,6 +314,7 @@ def guide(
         "sample": sample,
         "categories": list(dict.fromkeys(i.category for i in items)),
         "cards": cards,
+        "movements": movements(items),
         "tasks": tasks,
         "photos": photos,
         "checklist": rows,
@@ -300,6 +336,17 @@ def summary(data: dict, inventory: Inventory) -> str:
     for category in data["categories"]:
         count = sum(c["category"] == category for c in data["cards"])
         lines.append(f"- {category} — {count}")
+    if data["movements"]:
+        lines += ["", "## Exercise availability", ""]
+        for movement in data["movements"]:
+            lines.append("- " + _movement_text(movement))
+            equipment = []
+            for source in movement["sources"]:
+                label = source["name"]
+                if source["availability"] != movement["availability"]:
+                    label += f" ({source['availability']})"
+                equipment.append(label)
+            lines.append("  - Equipment · " + ", ".join(equipment))
     lines += ["", "## Before your visit", ""]
     for status in ("Confirmed", "Probable", "Possible", "Unmatched"):
         rows = [row for row in data["checklist"] if row["availability"] == status]
@@ -318,6 +365,10 @@ def summary(data: dict, inventory: Inventory) -> str:
         lines.append("No outstanding tasks.")
     lines += ["", "## Uncertainties", ""]
     issues = []
+    for card in data["cards"]:
+        for movement in card["movements"]:
+            if movement["availability"] != "Confirmed":
+                issues.append(f"- {card['name']} · Exercise · " + _movement_text(movement))
     for item in inventory.items:
         if item.confidence != "clear":
             issues.append(f"- {item.name} ({item.confidence}) — {item.basis}")

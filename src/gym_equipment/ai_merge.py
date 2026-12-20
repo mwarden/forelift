@@ -304,6 +304,14 @@ def _slug(name: str, ids: list[str] | set[str]):
     return "-".join(sorted(ids)) or re.sub("[^a-z0-9]+", "-", name.lower()).strip("-") or "item"
 
 
+def apply_readings(item: Item, views: list[Observation], question: str):
+    """Rebuild configuration and identity checks without losing measurement conflicts."""
+    item.checks = []
+    item.weights = _weights(views, item.checks)
+    item.stack = _stack(views, item.checks)
+    item.checks = list(dict.fromkeys(item.default_checks(question) + item.checks))
+
+
 def _item(
     group: Group,
     observations: dict[str, Observation],
@@ -312,7 +320,6 @@ def _item(
     identity = review or group
     best = observations[identity.best]
     views = [observations[ref] for ref in group.ids]
-    checks = []
     alternatives = []
     if review:
         mappings = []
@@ -330,8 +337,6 @@ def _item(
         mappings = [Mapping.model_validate(m.model_dump()) for m in group.matches]
         unresolved = group.confidence != "clear" or any(m.uncertain for m in mappings)
         question = group.checks[0] if unresolved and group.checks and mappings else ""
-    weights = _weights(views, checks)
-    stack = _stack(views, checks)
     counts = [max(observations[k].data.quantity or 0 for k in ids) for ids in group.instances]
     quantity = 1 if group.is_set else sum(counts)
     if group.count_uncertain or (not group.is_set and not all(counts)):
@@ -343,6 +348,9 @@ def _item(
             photo=obs.photo,
             bbox=obs.data.bbox,
             polygon=[(p.x, p.y) for p in obs.data.polygon],
+            observed_name=obs.data.name,
+            observed_confidence=obs.data.confidence,
+            observed_basis=obs.data.basis,
         )
         for k, obs in zip(group.ids, views)
     ]
@@ -353,18 +361,16 @@ def _item(
         alternatives=alternatives,
         brand_model_note=" / ".join(filter(None, notes)),
         quantity=quantity,
-        weights=weights,
-        stack=stack,
         mappings=mappings,
         sightings=sightings,
         best_photo=best.photo,
         best_detection_id=identity.best,
         confidence=identity.confidence,
         basis=identity.basis,
-        checks=checks,
+        checks=[],
         highlight_note=best.data.highlight_note,
     )
-    item.checks = list(dict.fromkeys(item.default_checks(question) + item.checks))
+    apply_readings(item, views, question)
     return item
 
 
@@ -401,6 +407,16 @@ def assemble(
         if review is None or review.is_equipment:
             items.append(_item(group, observations, review))
     collisions = Counter(item.id for item in items)
+    for item in items:
+        if collisions[item.id] > 1:
+            # Stable across model output ordering and file renames.
+            ref = min(s.detection_id for s in item.sightings)
+            item.id += "-" + hashlib.sha256(ref.encode()).hexdigest()[:10]
+    return sorted(items, key=lambda item: item.id)
+
+
+def trim_redundant_checks(items: list[Item]):
+    """Only a surviving, confirmed item can make another item's check redundant."""
     confirmed = {
         m.catalog_id
         for item in items
@@ -408,12 +424,14 @@ def assemble(
         for m in item.mappings
         if not m.uncertain
     }
+    exercises = {m.key for item in items for m in item.movements if m.level == "confirmed"}
     for item in items:
         # A speculative extra bar or bike cannot change availability. Retain
         # its card, and keep checks for alternate exercises or distinct loads.
         if (
             item.mappings
             and all(m.uncertain and m.catalog_id in confirmed for m in item.mappings)
+            and all(m.key in exercises for m in item.movements)
             and not (
                 item.alternatives or item.weights or item.stack.ranges or item.stack.adjustments
             )
@@ -423,8 +441,3 @@ def assemble(
             )
         ):
             item.checks = []
-        if collisions[item.id] > 1:
-            # Stable across model output ordering and file renames.
-            ref = min(s.detection_id for s in item.sightings)
-            item.id += "-" + hashlib.sha256(ref.encode()).hexdigest()[:10]
-    return sorted(items, key=lambda item: item.id)

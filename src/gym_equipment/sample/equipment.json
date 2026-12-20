@@ -9,6 +9,14 @@
       "quantity": 1,
       "confidence": "probable",
       "basis": "An overhead cable runs to a single weight stack behind the seat.",
+      "movements": [
+        {
+          "name": "Lat pulldown",
+          "level": "confirmed",
+          "basis": "The seat and long overhead bar line up for a seated downward pull.",
+          "views": ["studio-1"]
+        }
+      ],
       "mappings": [
         {
           "catalog_id": "pin-loaded-cable-lat-pulldown",
@@ -36,6 +44,14 @@
       "quantity": 1,
       "confidence": "clear",
       "basis": "Four steel uprights with bar hooks and safety rails.",
+      "movements": [
+        {
+          "name": "Barbell squat",
+          "level": "confirmed",
+          "basis": "The rack supports a bar at shoulder height above the safety rails.",
+          "views": ["strength-1"]
+        }
+      ],
       "mappings": [{"catalog_id": "power-rack"}],
       "sightings": [
         {
@@ -72,6 +88,14 @@
       "quantity": 1,
       "confidence": "clear",
       "basis": "Two rows of fixed dumbbells with matching pairs.",
+      "movements": [
+        {
+          "name": "Dumbbell curl",
+          "level": "confirmed",
+          "basis": "The rack holds individual hand weights with short grips.",
+          "views": ["studio-2"]
+        }
+      ],
       "mappings": [{"catalog_id": "dumbbells"}],
       "weights": [
         {"value": 5, "unit": "lb", "count": 2},

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 from PIL import ImageDraw
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from .ai_client import EvidenceError, Requests, picture, text
 from .ai_merge import Group
@@ -103,6 +103,8 @@ class StationReview(Record):
     is_equipment: bool
     question: str
     candidates: list[StationCandidate]
+    # Attach the independent pass after parsing. It has its own checkpoint.
+    _mechanics: Mechanics | None = PrivateAttr(default=None)
 
     @property
     def primary(self) -> StationCandidate | None:
@@ -201,7 +203,7 @@ def review_station(
         check=lambda value: _check_mechanics(value, set(group.ids)),
         label=f"{label} mechanics",
     )
-    return api.ask(
+    review = api.ask(
         "compare",
         StationReview,
         COMPARE,
@@ -213,3 +215,5 @@ def review_station(
         check=lambda value: _check_review(value, mechanics),
         label=f"{label} compare",
     )
+    review._mechanics = mechanics
+    return review

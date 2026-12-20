@@ -107,14 +107,38 @@ def ref(path, ordinal=1):
     return f"d-{hashlib.sha256(path.read_bytes()).hexdigest()[:12]}-{ordinal}"
 
 
+def decision(item_id, **changes):
+    return {
+        "item_id": item_id,
+        "action": "keep",
+        "duplicate_of": None,
+        "reason": "",
+        "revision": None,
+        "movements": [],
+    } | changes
+
+
 @pytest.fixture
 def survey(monkeypatch, tmp_path):
     queue, requests = deque(), []
+    final_queue, final_requests = deque(), []
 
     def handle(request):
         body = json.loads(request.content)
-        requests.append(body)
-        output = queue.popleft()
+        if body["text"]["format"]["name"] == "Consistency":
+            final_requests.append(body)
+            # Existing stage-specific tests leave the item decisions unchanged.
+            ids = [
+                json.loads(p["text"])["item_id"]
+                for p in body["input"][0]["content"]
+                if p.get("text", "").startswith('{"item_id":')
+            ]
+            output = (
+                final_queue.popleft() if final_queue else {"decisions": list(map(decision, ids))}
+            )
+        else:
+            requests.append(body)
+            output = queue.popleft()
         if isinstance(output, int):
             return httpx2.Response(output, json={"error": {"message": SECRET}})
         message = {
@@ -158,7 +182,15 @@ def survey(monkeypatch, tmp_path):
     first, second = tmp_path / "private-room.png", tmp_path / "second.png"
     for path, color in [(first, "red"), (second, "blue")]:
         Image.new("RGB", (240, 120), color).save(path)
-    return SimpleNamespace(run=run, queue=queue, requests=requests, first=first, second=second)
+    return SimpleNamespace(
+        run=run,
+        queue=queue,
+        requests=requests,
+        first=first,
+        second=second,
+        final_requests=final_requests,
+        final_queue=final_queue,
+    )
 
 
 def test_cache_audit_merge_dedup_and_rename(survey, tmp_path, capsys):
@@ -192,6 +224,7 @@ def test_cache_audit_merge_dedup_and_rename(survey, tmp_path, capsys):
     # No paid work on a rename. Labels in the result still reflect the current inputs.
     assert survey.run(alias, b).items[0].seen_in == [alias.name]
     assert len(survey.requests) == 5
+    assert len(survey.final_requests) == 1
     survey.queue.extend([corrected, before])
     survey.run(alias, b, audit_only=True)
     assert len(survey.requests) == 7
@@ -199,6 +232,7 @@ def test_cache_audit_merge_dedup_and_rename(survey, tmp_path, capsys):
     survey.queue.extend([before, corrected, before, before, merged])
     survey.run(alias, b, force=True)
     assert len(survey.requests) == 12
+    assert len(survey.final_requests) == 2
 
 
 def test_focus_weights_and_inference(survey):
@@ -675,3 +709,248 @@ def test_benchmark_preserves_baseline_and_compares_the_same_inputs(
     b.write_bytes(a.read_bytes())
     with pytest.raises(ValueError, match="Photo evidence changed"):
         snapshot([a, b], [SECRET])
+
+
+def test_final_review_recovers_function_without_claiming_a_subtype(survey, tmp_path):
+    a = survey.first
+    key = ref(a)
+    family = "Selectorized machines"
+    scene = {
+        "detections": [station(name="Seated leg station", confidence="probable", category=family)]
+    }
+    merged = group([[key]], category=family, name="Leg machine", matches=[])
+    mechanics, review = station_review(
+        [key],
+        name="Weight stack",
+        category=family,
+        confidence="uncertain",
+        candidates=[],
+        question="What movement does it support?",
+    )
+    mechanics["movement"] = "Knee movement, direction unclear"
+    mechanics["views"][0]["visible"] = "Pivot at knee height and one ankle roller."
+    survey.queue.extend([scene, scene, {"groups": [merged]}, mechanics, review])
+    revised = decision(
+        "weight-stack",
+        revision={
+            "name": "Seated leg machine",
+            "confidence": "probable",
+            "basis": "The roller and knee pivot line up with the seat.",
+            "question": "Does the roller resist flexion or extension?",
+            "catalog_level": None,
+        },
+        movements=[
+            {
+                "name": "Seated knee flexion or extension",
+                "level": "probable",
+                "views": [key],
+                "basis": "Ankle roller and pivot beside the seat.",
+            }
+        ],
+    )
+    bad = revised | {"movements": [revised["movements"][0] | {"views": ["foreign"]}]}
+    survey.final_queue.extend([{"decisions": [bad]}, {"decisions": [revised]}])
+    (item,) = survey.run(a).items
+    assert item.id == "weight-stack" and item.name == "Seated leg machine"
+    assert not item.mappings and item.movements[0].level == "probable"
+    assert item.sightings[0].observed_name == "Seated leg station"
+    assert item.sightings[0].observed_confidence == "probable"
+    assert item.checks[0].startswith("Does the roller") and "stack" in item.checks[0]
+    first, retry = survey.final_requests
+    assert first["store"] is False and first["text"]["format"]["strict"]
+    assert first["reasoning"]["effort"] == "high"
+    content = first["input"][0]["content"]
+    assert sum(p["type"] == "input_image" for p in content) == 2
+    assert all(
+        s in str(content)
+        for s in (merged["name"], review["name"], mechanics["movement"], "Seated leg station")
+    )
+    assert a.name not in str(content) and "foreign" not in str(retry)
+    assert "detection IDs" in retry["instructions"]
+    assert len(list((tmp_path / "cache/rejected/consistency").glob("*/*.json"))) == 1
+    assert survey.run(a).items == [item]
+    assert len(survey.final_requests) == 2
+
+
+def test_final_review_resolves_match_and_preserves_stack_task(survey):
+    a = survey.first
+    key = ref(a)
+    scene = {"detections": [station(category="Cable stations")]}
+    mechanics, review = station_review([key], question="Can the bar detach?")
+    candidate = review["candidates"][0]
+    candidate.update(level="probable", limitations="End of the cable obscured.")
+    review["candidates"].append(
+        candidate | {"catalog_id": "pin-loaded-fixed-lat-pulldown", "level": "alternative"}
+    )
+    survey.queue.extend(
+        [scene, scene, {"groups": [group([[key]], category="Cable stations")]}, mechanics, review]
+    )
+    change = {
+        "name": "Lat pulldown",
+        "confidence": "clear",
+        "question": "",
+        "catalog_level": "confirmed",
+        "basis": "A clip joins the overhead cable to the wide bar.",
+    }
+    row = decision(
+        candidate["catalog_id"],
+        revision=change,
+        movements=[
+            {
+                "name": "Lat pulldown",
+                "level": "confirmed",
+                "basis": "Long bar above the seat.",
+                "views": [key],
+            }
+        ],
+    )
+    survey.final_queue.extend(
+        [
+            {"decisions": [row | {"revision": change | {"confidence": "uncertain"}}]},
+            {"decisions": [row]},
+        ]
+    )
+    (item,) = survey.run(a).items
+    assert item.mappings[0].level == "confirmed" and not item.alternatives
+    assert item.mappings[0].basis == change["basis"] and item.movements[0].views == [key]
+    assert len(item.checks) == 1 and "stack" in item.checks[0] and not item.stack.ranges
+
+
+def test_consistency_combines_only_identified_overlaps_and_rejects_artifacts(survey):
+    a = survey.first
+    scene = {
+        "detections": [
+            station(),
+            station(bbox=BOX | {"x": 7}),
+            station(bbox=BOX | {"x": 57}),
+            station(name="Possible bar", category="Free weights"),
+        ]
+    }
+    ids = [ref(a, n) for n in range(1, 5)]
+    groups = [group([[k]]) for k in ids[:3]]
+    groups.append(group([[ids[3]]], "ez-bar", category="Free weights", name="Possible bar"))
+    survey.queue.extend([scene, scene, {"groups": groups}])
+    main, overlap, neighbor = [
+        "power-rack-" + hashlib.sha256(key.encode()).hexdigest()[:10] for key in ids[:3]
+    ]
+    duplicate = decision(
+        overlap, action="duplicate", duplicate_of=main, reason="The same hooks and feet align."
+    )
+    artifact = decision("ez-bar", action="artifact", reason="Reflection on the floor trim.")
+    survey.final_queue.extend(
+        [
+            {
+                "decisions": [
+                    decision(main),
+                    duplicate | {"duplicate_of": neighbor},
+                    decision(neighbor),
+                    artifact,
+                ]
+            },
+            {"decisions": [decision(main), duplicate, decision(neighbor), artifact]},
+        ]
+    )
+    inventory = survey.run(a)
+    results = {item.id: item for item in inventory.items}
+    assert results.keys() == {main, neighbor}
+    assert results[main].quantity == 1
+    assert [s.detection_id for s in results[main].sightings] == ids[:2]
+    assert results[neighbor].best_detection_id == ids[2]
+    assert len(survey.final_requests) == 2
+
+
+def test_consistency_cannot_discard_readings_or_hide_disagreement(survey):
+    a = survey.first
+    scene = {
+        "detections": [
+            weight_station("Dumbbells", size(10, count=2)),
+            weight_station("Dumbbells", size(10, count=4)),
+        ]
+    }
+    group_data = weight_group([[ref(a), ref(a, 2)]], "dumbbells", "Dumbbells")
+    survey.queue.extend([scene, scene, {"groups": [group_data]}])
+    survey.final_queue.extend(
+        [
+            {"decisions": [decision("dumbbells", action="artifact", reason="Glare.")]},
+            {
+                "decisions": [
+                    decision(
+                        "dumbbells",
+                        revision={
+                            "name": "Fixed dumbbells",
+                            "confidence": "clear",
+                            "basis": "Two rows of hex weights.",
+                            "question": "",
+                            "catalog_level": None,
+                        },
+                    )
+                ]
+            },
+        ]
+    )
+    (item,) = survey.run(a).items
+    assert item.weights[0].value == 10 and item.weights[0].count is None
+    assert any("different counts" in check for check in item.checks)
+    assert len(survey.final_requests) == 2
+
+
+def test_conflicting_stack_observations_survive_an_exclusion_attempt(survey):
+    a = survey.first
+    keys = [ref(a), ref(a, 2)]
+    photo = {
+        "detections": [
+            station(
+                readings=READINGS
+                | {"ranges": [{"start": 5, "end": end, "increment": 5, "unit": "kg"}]}
+            )
+            for end in [50, 80]
+        ]
+    }
+    survey.queue.extend(
+        [
+            photo,
+            photo,
+            {"groups": [group([keys], category="Cable stations")]},
+            *station_review(keys),
+        ]
+    )
+    key = "pin-loaded-cable-lat-pulldown"
+    survey.final_queue.extend(
+        [
+            {"decisions": [decision(key, action="artifact", reason="A reflection.")]},
+            {"decisions": [decision(key)]},
+        ]
+    )
+    (item,) = survey.run(a).items
+    assert not item.stack.ranges and any("disagree" in q for q in item.checks)
+    assert len(survey.final_requests) == 2
+
+
+def test_new_exercise_resolves_generic_question_without_a_catalog_match(survey):
+    from gym_equipment.guide import guide
+
+    a = survey.first
+    key = ref(a)
+    photo = {"detections": [station(category="Selectorized machines")]}
+    survey.queue.extend(
+        [
+            photo,
+            photo,
+            {"groups": [group([[key]], category="Selectorized machines")]},
+            *station_review(
+                [key], category="Selectorized machines", candidates=[], name="Pull station"
+            ),
+        ]
+    )
+    movement = {
+        "name": "Lat pulldown",
+        "level": "confirmed",
+        "views": [key],
+        "basis": "High bar over thigh pads.",
+    }
+    survey.final_queue.append({"decisions": [decision("pull-station", movements=[movement])]})
+    result = survey.run(a)
+    (item,) = result.items
+    assert len(item.checks) == 1 and item.checks[0].startswith("Read the stack")
+    (task,) = guide(result, "Gym", "lb", False, {}, {})["tasks"]
+    assert task["priority"] == "Configure equipment"

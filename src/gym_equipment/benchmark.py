@@ -4,7 +4,7 @@ import hashlib
 from collections import Counter
 from pathlib import Path
 
-from .guide import checklist
+from .guide import checklist, movements
 from .models import CATALOG, Inventory
 from .settings import atomic_text, ensure_private
 
@@ -55,6 +55,11 @@ def _metrics(inventory: Inventory):
         "Machines with stack ranges": sum(bool(i.stack.ranges) for i in items),
         "Verification tasks": sum(len(set(i.checks)) for i in items),
     }
+    exercises = Counter(m["availability"] for m in movements(items, include_sources=False))
+    # Older inventories omit the field. An explicit empty list records a measured zero.
+    recorded = bool(exercises) or any("movements" in i.model_fields_set for i in items)
+    for level in ("Confirmed", "Probable", "Possible"):
+        metrics[f"{level} exercises"] = exercises[level] if recorded else "not recorded"
     return metrics, confirmed
 
 

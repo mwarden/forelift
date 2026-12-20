@@ -30,6 +30,34 @@
   <span class="badge availability" data-status="{{ value }}">{{ value }}</span>
 {%- endmacro %}
 
+{% macro exercises(entries, index=false) -%}
+  {% if entries %}
+    <div class="exercises">
+      {% if not index %}<span class="caption">Exercises</span>{% endif %}
+      <ul role="list">
+        {% for exercise in entries %}
+          <li>
+            <strong class="exercise-name">{{ exercise.name }}</strong>
+            {{ availability(exercise.availability) }}
+            <div class="hint">{{ exercise.basis }}</div>
+            {% if index %}
+              <div class="sources">
+                {% for source in exercise.sources %}
+                  <a href="#item-{{ source.id }}">
+                    {{ source.name }}
+                    {% if source.availability != exercise.availability %}({{ source.availability }}){% endif %}
+                    {{ icon('right') }}
+                  </a>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+{%- endmacro %}
+
 {# Keep a weight and its quantity together across line breaks. #}
 {% macro instruction(line) -%}
   {% if line.startswith('Edit Weights · ') -%}
@@ -106,10 +134,23 @@
         <h1 id="gallery-title" tabindex="-1">Equipment gallery</h1>
         <span id="result-count" role="status">{{ cards|length }} item{{ '' if cards|length == 1 else 's' }}</span>
       </div>
+      {% if movements %}
+        {% set confirmed = movements|selectattr('availability', 'eq', 'Confirmed')|list|length %}
+        <details id="exercise-guide">
+          <summary>
+            <span>Exercise availability <small>{{ confirmed }} of {{ movements|length }} confirmed</small></span>
+            {{ icon('down') }}
+          </summary>
+          <p class="hint">Plan around confirmed exercises and check the others in person. Weights and MacroFactor matches are separate. Photos may miss equipment.</p>
+          {{ exercises(movements, index=true) }}
+        </details>
+      {% endif %}
       <div class="filters">
         <label class="search">
           {{ icon('search') }}
-          <input type="search" id="search" aria-label="Search equipment" placeholder="Search equipment or brands" autocomplete="off">
+          <input type="search" id="search" autocomplete="off"
+                 aria-label="Search equipment{{ ', brands, or exercises' if movements else ' or brands' }}"
+                 placeholder="{{ 'Find equipment or exercises' if movements else 'Search equipment or brands' }}">
         </label>
         <label class="category">
           <select id="category" aria-label="Category">
@@ -164,6 +205,7 @@
                     {{ availability(card.availability) }}
                     {% if card.confidence != 'clear' %}{{ card.basis }}{% endif %}
                   </p>
+                  {{ exercises(card.movements) }}
                   <div class="mapping">
                     <span class="caption">MacroFactor</span>
                     {% for mapping in card.mappings %}
@@ -239,6 +281,7 @@
                     <a href="#item-{{ source.id }}">{{ source.name }} {{ icon('right') }}</a>
                   {% endfor %}
                 </div>
+                {{ exercises(row.movements) }}
               </div>
             </article>
           {% endfor %}
