@@ -1,5 +1,5 @@
 [project]
-name = "gym-equipment-identifier"
+name = "forelift"
 version = "0.1.0"
 description = "Turn gym photos into a searchable inventory and a MacroFactor Workouts setup guide."
 requires-python = ">=3.12"

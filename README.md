@@ -1,6 +1,8 @@
-# Gym Equipment Identifier
+# Forelift
 
-Turn a folder of gym photos into an illustrated equipment guide and a checklist for setting up a [MacroFactor Workouts gym profile](https://help.macrofactorapp.com/en/articles/300-set-up-your-gym-profiles).
+*Foresight before you lift.*
+
+Planning a workout on vacation or sizing up a gym before you join? Forelift turns gym photos into an illustrated equipment guide and a checklist for setting up a [MacroFactor Workouts gym profile](https://help.macrofactorapp.com/en/articles/300-set-up-your-gym-profiles).
 
 Find a machine by its familiar name, see the corresponding MacroFactor entry, or tap another machine in the same room photo. The guide separates weights you can enter now from details to check on your next visit. You make the changes in MacroFactor yourself.
 

@@ -44,7 +44,9 @@ def execute(parser, action):
 
 
 def identify_equipment():
-    parser = argparse.ArgumentParser(description="Identify gym equipment and write equipment.json.")
+    parser = argparse.ArgumentParser(
+        description="Forelift · Identify gym equipment and write equipment.json."
+    )
     parser.add_argument(
         "--dry-run", action="store_true", help="Validate settings and list files without API calls"
     )
@@ -114,7 +116,9 @@ def identify_equipment():
 
 
 def build_app():
-    parser = argparse.ArgumentParser(description="Build dist/ and equipment-summary.md offline.")
+    parser = argparse.ArgumentParser(
+        description="Forelift · Build dist/ and equipment-summary.md offline."
+    )
     parser.add_argument(
         "--sample",
         action="store_true",
