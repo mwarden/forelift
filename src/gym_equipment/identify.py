@@ -8,9 +8,10 @@ from PIL import Image
 from pydantic import ValidationError
 
 from .ai_client import IdentificationError, Requests
-from .ai_merge import merge
-from .ai_vision import inspect_photo
-from .models import Inventory
+from .ai_merge import Group, assemble, merge
+from .ai_station import StationReview, review_station
+from .ai_vision import Observation, inspect_photo
+from .models import MACHINES, Inventory
 
 
 def _survey(api: Requests, paths: list[Path], concurrency: int):
@@ -44,6 +45,43 @@ def _survey(api: Requests, paths: list[Path], concurrency: int):
     return {k: obs for digest in sorted(photos) for k, obs in photos[digest].items()}
 
 
+def _needs_review(group: Group) -> bool:
+    if group.category in MACHINES:
+        return True
+    # Weight sets may have several valid entries. Keep the family-level
+    # evidence and all complementary matches for combination equipment.
+    if group.is_set or len(group.matches) > 1:
+        return False
+    return group.category in {"Racks, benches and platforms", "Cardio"} and (
+        not group.matches or group.confidence != "clear" or group.matches[0].uncertain
+    )
+
+
+def _review(
+    api: Requests,
+    groups: list[Group],
+    observations: dict[str, Observation],
+    photos: dict[str, Path],
+    concurrency: int,
+) -> dict[str, StationReview]:
+    targets = [group for group in groups if _needs_review(group)]
+    if not targets:
+        return {}
+    print(f"Reviewing working parts and catalog matches for {len(targets)} stations…", flush=True)
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        jobs = {
+            pool.submit(
+                review_station, api, group, observations, photos, f"station {i}/{len(targets)}"
+            ): group.best
+            for i, group in enumerate(targets, 1)
+        }
+        try:
+            return {jobs[job]: job.result() for job in as_completed(jobs)}
+        finally:
+            for job in jobs:
+                job.cancel()
+
+
 def run(
     paths: list[Path],
     *,
@@ -64,7 +102,10 @@ def run(
     try:
         observations = _survey(api, paths, concurrency)
         print(f"Reconciling {len(observations)} sightings across {len(paths)} photos…", flush=True)
-        items = merge(api, observations)
+        photos = {path.name: path for path in paths}
+        groups = merge(api, observations, photos)
+        reviews = _review(api, groups, observations, photos, concurrency)
+        items = assemble(groups, observations, reviews)
         return Inventory(photos=[p.name for p in paths], items=items)
     except ValidationError:
         raise IdentificationError("Final inventory failed validation") from None

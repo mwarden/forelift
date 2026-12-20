@@ -50,6 +50,35 @@ def group(instances, catalog="power-rack", **overrides):
     } | overrides
 
 
+def station_review(ids, **overrides):
+    mechanics = {
+        "views": [
+            {"detection_id": key, "visible": "High cable over thigh pads", "limitations": ""}
+            for key in ids
+        ],
+        "movement": "Seated vertical pull",
+    }
+    review = {
+        "name": "Lat pulldown",
+        "category": "Cable stations",
+        "confidence": "clear",
+        "basis": "Pulley and seat line up",
+        "best": ids[-1],
+        "is_equipment": True,
+        "question": "",
+        "candidates": [
+            {
+                "catalog_id": "pin-loaded-cable-lat-pulldown",
+                "level": "confirmed",
+                "views": ids,
+                "support": "High cable over thigh pads",
+                "limitations": "",
+            }
+        ],
+    }
+    return [mechanics, review | overrides]
+
+
 def size(value, source="observed", count=None, *, kind="", pairs=None):
     return {
         "value": value,
@@ -191,7 +220,7 @@ def test_focus_weights_and_inference(survey):
     assert item.verify_in_person and "12 kg" in " ".join(item.checks)
 
 
-def test_split_dumbbell_groups_keep_all_views_and_uncertainty_without_retry(survey):
+def test_split_dumbbell_groups_keep_availability_and_uncertain_counts_without_retry(survey):
     a, b = survey.first, survey.second
     d1, d2, d3 = ref(a), ref(a, 2), ref(b)
     first = {
@@ -221,9 +250,9 @@ def test_split_dumbbell_groups_keep_all_views_and_uncertainty_without_retry(surv
     result = survey.run(a, b)
     (item,) = result.items
     assert item.id == "dumbbells" and item.quantity is None
-    assert item.confidence == "probable"
+    assert item.confidence == "clear"
     (mapping,) = item.mappings
-    assert mapping.catalog_id == "dumbbells" and mapping.uncertain
+    assert mapping.catalog_id == "dumbbells" and not mapping.uncertain
     assert "Partly hidden handles" in mapping.basis
     assert {s.detection_id for s in item.sightings} == {d1, d2, d3}
     assert item.best_detection_id == d3 and item.best_photo == b.name
@@ -234,7 +263,7 @@ def test_split_dumbbell_groups_keep_all_views_and_uncertainty_without_retry(surv
         size(14),
         size(16, count=1),
     ]
-    assert {"Check bottom row.", "Check top row."} <= set(item.checks)
+    assert not {"Check bottom row.", "Check top row."}.intersection(item.checks)
     assert any("14 kg" in check and "count" in check.lower() for check in item.checks)
     assert survey.run(a, b) == result
     assert len(survey.requests) == 5
@@ -288,9 +317,9 @@ def test_duplicate_fixed_bars_within_and_across_batches(survey, monkeypatch):
     )
     result = survey.run(a)
     ez, straight = result.items
-    # The first batch contributes one representative to the final merge, the second two.
+    # The final merge has the room and all four views, including non-representatives.
     parts = survey.requests[-1]["input"][0]["content"]
-    assert sum(part["type"] == "input_image" for part in parts) == 3
+    assert sum(part["type"] == "input_image" for part in parts) == 5
     assert ez.id == "fixed-weight-ez-bar" and ez.quantity == 1
     assert [w.value for w in ez.weights] == [10, 15, 20]
     assert straight.id == "fixed-weight-straight-bar" and straight.quantity == 1
@@ -328,7 +357,7 @@ def test_reject_credential_in_model_output(survey, tmp_path):
 def test_rejected_merge_is_private_and_must_pass_validation_before_reuse(survey, tmp_path, capsys):
     a = survey.first
     scene = {"detections": [station()]}
-    invalid = {"groups": [group([[ref(a)]], best="unknown-id")]}
+    invalid = {"groups": [group([[ref(a)]], best="unknown-id")], "ignored": []}
     survey.queue.extend([scene, scene, invalid, invalid])
     with pytest.raises(identify.IdentificationError, match=r"merge batch 1/1.*Power Rack"):
         survey.run(a)
@@ -453,6 +482,8 @@ def test_reconcile_batches_and_reject_blending_conflicting_stacks(survey, monkey
             {"groups": groups},
         ]
     )
+    for key in ids:
+        survey.queue.extend(station_review([key]))
     items = survey.run(a).items
     assert len({i.id for i in items}) == 3
     assert sorted(r.end for i in items for r in i.stack.ranges) == [50, 80]
@@ -500,3 +531,147 @@ def test_command_handoff_and_safe_retry(survey, tmp_path, monkeypatch, capsys):
     assert "Example" in html and "Power Rack" in html
     assert a.name not in html and b.name not in html
     assert all(SECRET.encode() not in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
+
+
+def test_cross_photo_station_review_survives_interruption(survey, capsys):
+    a, b = survey.first, survey.second
+    ids = [ref(a), ref(b)]
+    category = "Selectorized machines"
+    scene = {"detections": [station(category=category)]}
+    provisional = group([ids], category=category, matches=[], checks=["Inspect model number."])
+    ignored = {"detection_id": ref(a, 2), "reason": "Storage furniture only"}
+    compare = {
+        "catalog_id": "seated-pin-loaded-leg-curl",
+        "level": "possible",
+        "views": ids,
+        "support": "Knee pivot",
+        "limitations": "Direction unresolved",
+    }
+    alternative = compare | {"level": "alternative", "catalog_id": "pin-loaded-leg-extension"}
+    rejected = compare | {"level": "ruled_out", "catalog_id": "power-rack"}
+    question = "Does it resist flexion or extension?"
+    mechanics, review = station_review(
+        ids,
+        name="Seated leg machine",
+        category=category,
+        question=question,
+        candidates=[compare, alternative, rejected],
+    )
+    for view in mechanics["views"]:
+        view["visible"] = "Backrest and pivot"
+    mechanics["movement"] = "Seated knee movement"
+    audited = {"detections": [station(category=category), station(name="Storage cubby")]}
+    survey.queue.extend(
+        [
+            scene,
+            audited,
+            scene,
+            scene,
+            {"groups": [provisional], "ignored": [ignored]},
+            mechanics,
+            401,
+        ]
+    )
+    with pytest.raises(identify.IdentificationError, match="station 1/1 compare.*401"):
+        survey.run(a, b)
+    capsys.readouterr()
+    survey.queue.append(review)
+    (item,) = survey.run(a, b, concurrency=2).items
+    assert "station 1/1 mechanics: cache hit" in capsys.readouterr().out
+    assert item.best_photo == b.name and item.quantity == 1
+    assert item.confidence == "clear" and item.name == "Seated leg machine"
+    assert item.id == compare["catalog_id"]
+    assert [m.level for m in item.mappings] == ["possible"]
+    assert [m.catalog_id for m in item.alternatives] == [alternative["catalog_id"]]
+    assert item.checks[0] == question and len(item.checks) == 2 and "stack" in item.checks[1]
+    assert len(survey.requests) == 8
+    assert survey.run(a, b).items == [item]
+
+
+def test_machine_with_no_credible_match_is_retained(survey):
+    a = survey.first
+    category = "Plate-loaded machines"
+    scene = {"detections": [station(category=category)]}
+    key = ref(a)
+    survey.queue.extend([scene, scene, {"groups": [group([[key]], category=category)]}])
+    survey.queue.extend(
+        station_review(
+            [key],
+            name="Inclined sled machine",
+            category=category,
+            confidence="uncertain",
+            candidates=[],
+            question="Are there shoulder pads?",
+        )
+    )
+    (item,) = survey.run(a).items
+    assert item.id == "inclined-sled-machine"
+    assert not item.mappings and not item.alternatives
+    assert item.checks == ["Are there shoulder pads?"]
+
+
+def test_uncertain_extra_does_not_create_a_task_or_override_availability(survey):
+    a = survey.first
+    scene = {"detections": [station(name="Barbell", category="Free weights")] * 2}
+    found = group(
+        [[ref(a)]],
+        "barbell",
+        name="Barbell",
+        category="Free weights",
+        checks=["Inspect manufacturer lettering."],
+        count_uncertain=True,
+    )
+    maybe = group(
+        [[ref(a, 2)]],
+        "barbell",
+        name="Possible bar",
+        category="Free weights",
+        confidence="uncertain",
+        checks=["Check if it is another bar."],
+    )
+    maybe["matches"][0]["uncertain"] = True
+    survey.queue.extend([scene, scene, {"groups": [found, maybe]}])
+    result = survey.run(a)
+    extra = next(i for i in result.items if i.name == "Possible bar")
+    main = next(i for i in result.items if i.name == "Barbell")
+    assert not extra.verify_in_person and len(result.items) == 2
+    assert main.quantity is None and main.checks == ["Read the available weights for Barbell."]
+    assert type(result).model_validate_json(result.model_dump_json()) == result
+
+
+def test_benchmark_preserves_baseline_and_compares_the_same_inputs(
+    survey, tmp_path, monkeypatch, capsys
+):
+    import sys
+
+    from gym_equipment.benchmark import snapshot
+    from gym_equipment.cli import identify_equipment
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PHOTOS_DIR", str(tmp_path))
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    monkeypatch.setenv("CONCURRENCY", "1")
+    a, b = survey.first, survey.second
+    scene = {"detections": [station()]}
+    ids = [ref(a), ref(b)]
+    old = group([ids])
+    old["matches"][0]["uncertain"] = True
+    hint = {"groups": [old]}
+    survey.queue.extend([scene, scene, scene, scene, hint, *station_review(ids)])
+    monkeypatch.setattr(sys, "argv", ["identify_equipment"])
+    identify_equipment()
+    before = (tmp_path / "equipment.json").read_bytes()
+    survey.queue.extend([scene, scene, scene, scene, {"groups": [group([ids])]}])
+    monkeypatch.setattr(sys, "argv", ["identify_equipment", "--benchmark", "--force"])
+    identify_equipment()
+    output = capsys.readouterr().out
+    assert "Newly confirmed · Power Rack" in output
+    assert "No longer confirmed · Pin-Loaded Cable Lat Pulldown" in output
+    assert SECRET not in output
+    (original,) = (tmp_path / ".work/baselines").glob("*/equipment.json")
+    assert original.read_bytes() == before and (tmp_path / "equipment.json").read_bytes() != before
+    with pytest.raises(ValueError, match="filenames"):
+        snapshot([a], [SECRET])
+    b.write_bytes(a.read_bytes())
+    with pytest.raises(ValueError, match="Photo evidence changed"):
+        snapshot([a, b], [SECRET])

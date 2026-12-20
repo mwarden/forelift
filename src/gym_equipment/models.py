@@ -24,6 +24,10 @@ Category = Literal[
 CATEGORIES = get_args(Category)
 Units = Literal["lb", "kg"]
 Confidence = Literal["clear", "probable", "uncertain"]
+Level = Literal["confirmed", "probable", "possible"]
+LEVELS = get_args(Level)
+AVAILABILITY = {"clear": "confirmed", "probable": "probable", "uncertain": "possible"}
+MACHINES = {"Selectorized machines", "Plate-loaded machines", "Cable stations"}
 Positive = Annotated[float, Field(gt=0)]
 Text = Annotated[str, Field(min_length=1)]
 
@@ -67,9 +71,8 @@ class Sighting(Record):
         return points if math.isfinite(twice_area) and abs(twice_area) > 0.001 else []
 
 
-class Mapping(Record):
+class Candidate(Record):
     catalog_id: str
-    uncertain: bool = False
     basis: str = ""
 
     @field_validator("catalog_id")
@@ -78,6 +81,30 @@ class Mapping(Record):
         if value not in CATALOG or value == "another-human":
             raise ValueError("Unknown or unsupported equipment catalog ID")
         return value
+
+
+class Mapping(Candidate):
+    level: Level = "confirmed"
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_mapping(cls, data):
+        # Accept older inventories and hand-written corrections. A legacy
+        # warning alone cannot establish that a candidate is probable.
+        if isinstance(data, dict) and "uncertain" in data:
+            data = data.copy()
+            uncertain = data.pop("uncertain")
+            if not isinstance(uncertain, bool):
+                raise ValueError("Expected a boolean mapping warning")
+            data.setdefault("level", "possible" if uncertain else "confirmed")
+            if uncertain != (data["level"] != "confirmed"):
+                raise ValueError("Conflicting mapping confidence")
+        return data
+
+    @computed_field
+    @property
+    def uncertain(self) -> bool:
+        return self.level != "confirmed"
 
 
 class Weight(Record):
@@ -117,6 +144,7 @@ class Item(Record):
     weights: list[Weight] = []
     stack: Stack = Stack()
     mappings: list[Mapping] = []
+    alternatives: list[Candidate] = []
     sightings: list[Sighting] = Field(min_length=1)
     best_photo: Text
     best_detection_id: str = ""
@@ -143,32 +171,46 @@ class Item(Record):
 
     @model_validator(mode="after")
     def valid_links(self):
-        if len({m.catalog_id for m in self.mappings}) != len(self.mappings):
+        candidates = self.mappings + self.alternatives
+        if len({m.catalog_id for m in candidates}) != len(candidates):
             raise ValueError("Duplicate mapping")
+        if self.alternatives and (len(self.mappings) != 1 or not self.mappings[0].uncertain):
+            raise ValueError("Alternatives require one tentative primary match")
         _ = self.best  # Validate the selected sighting before rendering.
+        # Explicit lists include manual corrections and reviewed decisions to
+        # skip redundant checks. Fill defaults only for inventories missing them.
+        if "checks" not in self.model_fields_set:
+            self.checks = self.default_checks()
         return self
 
-    def default_checks(self) -> list[str]:
+    def default_checks(self, question: str = "") -> list[str]:
+        """Ask only about decisions needed for the workout or the profile."""
         checks = []
-        if self.quantity is None and not any("count" in q.lower() for q in self.checks):
-            checks.append(f"Count separate units of {self.name} on the floor.")
-        if self.confidence != "clear":
+        unresolved = [m for m in self.mappings if m.uncertain]
+        if question:
+            checks.append(question)
+        elif unresolved or self.alternatives:
+            names = [CATALOG[m.catalog_id]["name"] for m in unresolved + self.alternatives]
+            checks.append("Confirm whether this is " + " or ".join(names) + ".")
+        elif not self.mappings and self.category in MACHINES:
+            checks.append("Identify the movement from the exercise diagram or working parts.")
+        elif self.mappings and self.confidence != "clear":
             checks.append(f"Confirm the equipment type. {self.basis}")
-        if not self.mappings:
-            checks.append(f"Look for a matching MacroFactor entry for {self.name}.")
-        for mapping in self.mappings:
-            if mapping.uncertain:
-                label = CATALOG[mapping.catalog_id]["name"]
-                checks.append(f"Confirm the MacroFactor match for {label}. {mapping.basis}".strip())
         editors = {CATALOG[m.catalog_id]["editor"] for m in self.mappings}
         if (
             not self.stack.ranges
             and (self.category == "Selectorized machines" or "stack_ranges" in editors)
             and not any("stack" in question.lower() for question in self.checks)
         ):
-            checks.append(
-                "Read the stack start, end and increment or use Scan with AI in MacroFactor."
-            )
+            stack = "Read the stack start, end and increment or use Scan with AI in MacroFactor."
+            if not self.mappings and checks:
+                checks[0] += " " + stack
+            else:
+                checks.append(stack)
+        if "base_weight" in editors:
+            checks.append("Check the starting resistance before entering the base weight.")
+        if "inventory" in editors:
+            checks.append("Check the available options for Edit Inventory.")
         if not self.weights and ({"weights_only", "weights_with_quantity"} & editors):
             checks.append(f"Read the available weights for {self.name}.")
         inferred = [f"{w.value:g} {w.unit}" for w in self.weights if w.source == "inferred"]
@@ -201,7 +243,7 @@ class Item(Record):
     @computed_field
     @property
     def verify_in_person(self) -> bool:
-        return bool(self.checks or self.default_checks())
+        return bool(self.checks)
 
 
 class Inventory(Record):

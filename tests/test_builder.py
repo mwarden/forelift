@@ -164,3 +164,105 @@ def test_public_allowlist_matches_only_built_assets(demo):
             assert not image.getexif() and "xmp" not in image.info
     with pytest.raises(ValueError, match="outside dist"):
         build(Settings(photos_dir=Path("dist")))
+
+
+def test_clear_positive_outweighs_possible_extra_without_borrowing_settings(demo):
+    proven = demo.items[0]
+    proven.confidence = "clear"
+    proven.mappings = [Mapping(catalog_id="pin-loaded-cable-lat-pulldown")]
+    proven.stack = Stack()
+    extra = proven.model_copy(deep=True)
+    extra.id = "unclear-extra"
+    extra.mappings = [Mapping(catalog_id="pin-loaded-cable-lat-pulldown", uncertain=True)]
+    extra.stack = Stack(ranges=[StackRange(start=5, end=115, increment=5, unit="kg")])
+    for order in ([extra, proven], [proven, extra]):
+        (row,) = list(checklist(order, "lb"))
+        assert row["availability"] == "Confirmed" and not row["uncertain"]
+        assert row["configuration"] == "Stack unknown"
+        assert row["sources"][0]["id"] == proven.id
+        assert len(row["sources"]) == 2
+        assert "115" not in str(row["lines"])
+
+
+def test_possible_and_probable_are_distinct_and_hold_back_toggles(demo):
+    from gym_equipment.guide import guide, summary
+    from gym_equipment.models import Candidate
+
+    item = demo.items[1]
+    item.alternatives = [Candidate(catalog_id="squat-stand", basis="Rear uprights hidden")]
+    item.mappings = [Mapping(catalog_id="power-rack", level="probable")]
+    (row,) = list(checklist([item], "lb"))
+    assert row["availability"] == "Probable" and row["uncertain"]
+    assert "Enable this equipment." not in row["lines"]
+    assert [a["name"] for a in row["alternatives"]] == ["Squat Stand"]
+    item.confidence = "uncertain"
+    (row,) = list(checklist([item], "lb"))
+    assert row["availability"] == "Possible"
+    data = guide(demo, "Demo", "lb", True, {}, {})
+    report = summary(data, demo)
+    assert "Before your visit" in report and "Alternatives include Squat Stand" in report
+    assert "Squat Stand" not in [r["name"] for r in data["checklist"]]
+    with pytest.raises(ValidationError, match="Duplicate mapping"):
+        item.alternatives = [Candidate(catalog_id="power-rack")]
+        Inventory.model_validate_json(demo.model_dump_json())
+
+
+def test_unmapped_accessories_are_kept_for_recognition_only(demo):
+    from gym_equipment.guide import guide
+
+    item = demo.items[1]
+    item.category = "Accessories and other"
+    item.name = "Training tire"
+    item.mappings = []
+    item.quantity = None
+    assert not item.default_checks()
+    data = guide(demo, "Demo", "lb", True, {}, {})
+    assert item.name in [c["name"] for c in data["cards"]]
+    assert item.name not in [c["name"] for c in data["checklist"]]
+    assert item.name not in [t["name"] for t in data["tasks"]]
+
+
+def test_correction_resolves_alternatives_and_a_missing_stack(demo):
+    from gym_equipment.models import Candidate
+
+    first = demo.items[0]
+    first.alternatives = [
+        Candidate(catalog_id="seated-cable-row", basis="Low pulley partly visible")
+    ]
+    first.stack = Stack()
+    changes = Corrections(
+        items={
+            first.id: {
+                "mappings": [{"catalog_id": "seated-cable-row"}],
+                "confidence": "clear",
+                "stack": {
+                    "ranges": [
+                        {
+                            "start": 10,
+                            "end": 100,
+                            "increment": 10,
+                            "unit": "lb",
+                            "source": "confirmed",
+                        }
+                    ]
+                },
+                "checks": [],
+            }
+        }
+    )
+    fixed = corrected(demo, changes)
+    assert not fixed.items[0].alternatives and not fixed.items[0].verify_in_person
+    (row,) = list(checklist([fixed.items[0]], "lb"))
+    assert row["availability"] == "Confirmed" and row["configuration"] == "Stack recorded"
+    assert row["name"] == "Seated Cable Row"
+    assert demo.items[0].alternatives
+
+
+def test_unmatched_machine_gets_one_combined_check(demo):
+    item = demo.items[0]
+    item.category = "Selectorized machines"
+    item.mappings = []
+    item.stack = Stack()
+    item.quantity = None
+    (question,) = item.default_checks("Is there a knee pad?")
+    assert question.startswith("Is there a knee pad?") and "stack start" in question

@@ -26,6 +26,10 @@
   </div>
 {% endmacro -%}
 
+{% macro availability(value) -%}
+  <span class="badge availability" data-status="{{ value }}">{{ value }}</span>
+{%- endmacro %}
+
 {# Keep a weight and its quantity together across line breaks. #}
 {% macro instruction(line) -%}
   {% if line.startswith('Edit Weights · ') -%}
@@ -156,6 +160,10 @@
                     <span class="quantity">Qty {{ card.quantity if card.quantity is not none else 'unknown' }}</span>
                   </div>
                   {% if card.brand %}<p class="brand-note">{{ card.brand }}</p>{% endif %}
+                  <p class="basis">
+                    {{ availability(card.availability) }}
+                    {% if card.confidence != 'clear' %}{{ card.basis }}{% endif %}
+                  </p>
                   <div class="mapping">
                     <span class="caption">MacroFactor</span>
                     {% for mapping in card.mappings %}
@@ -167,11 +175,16 @@
                     {% else %}
                       <div>No confirmed match</div>
                     {% endfor %}
+                    {% if card.alternatives %}
+                      <div class="alternatives">
+                        <span class="caption">Other possible matches</span>
+                        {% for option in card.alternatives %}
+                          <p><strong class="alternative-name">{{ option.name }}</strong> {{ option.basis }}</p>
+                        {% endfor %}
+                      </div>
+                    {% endif %}
                   </div>
                   {% for fact in card.facts %}<p class="fact">{{ fact }}</p>{% endfor %}
-                  {% if card.confidence != 'clear' %}
-                    <p class="basis"><span class="badge">{{ card.confidence|capitalize }}</span> {{ card.basis }}</p>
-                  {% endif %}
                   {% if card.verify %}
                     {% set target = tasks|selectattr('card_id', 'eq', card.id)|first %}
                     <a class="task-link" href="{{ '#task-' ~ target.id if target else '#verify' }}">
@@ -191,23 +204,45 @@
         <h1 id="checklist-title" tabindex="-1"><span>{{ gym }}</span>MacroFactor checklist</h1>
         {% if checklist %}{{ controls(checklist|length, copy=true) }}{% endif %}
       </div>
-      <textarea id="copy-text" hidden readonly aria-label="Checklist text">{{ checklist_text }}</textarea>
+      {% if checklist %}
+        {% set confirmed = checklist|selectattr('availability', 'eq', 'Confirmed')|list|length %}
+        {% set review = checklist|length - confirmed %}
+        <div class="entry-filters" role="group" aria-label="Filter by availability">
+          <button type="button" data-filter="all" aria-pressed="true">All <span>{{ checklist|length }}</span></button>
+          <button type="button" data-filter="confirmed" aria-pressed="false" {% if not confirmed %}disabled{% endif %}>Confirmed <span>{{ confirmed }}</span></button>
+          <button type="button" data-filter="review" aria-pressed="false" {% if not review %}disabled{% endif %}>To review <span>{{ review }}</span></button>
+        </div>
+        <p class="hint">Confirmed equipment is visible in the photos. Some settings may still need a check.</p>
+      {% endif %}
+      <textarea id="copy-text" hidden readonly aria-label="Checklist text" data-title="{{ gym }} · MacroFactor checklist"></textarea>
       <p role="status" id="copy-status"></p>
-      {% for row in checklist %}
-        {% if loop.changed(row.category) %}<h2>{{ row.category }}</h2>{% endif %}
-        <article class="row">
-          <input id="entry-{{ row.id }}" data-id="{{ row.id }}" type="checkbox">
-          <div class="row-body">
-            <label for="entry-{{ row.id }}">{{ row.name }}</label>
-            {% if row.uncertain %}<span class="badge">Uncertain match</span>{% endif %}
-            {% for line in row.lines %}<p>{{ instruction(line) }}</p>{% endfor %}
-            <div class="sources">
-              {% for source in row.sources %}
-                <a href="#item-{{ source.id }}">{{ source.name }} {{ icon('right') }}</a>
-              {% endfor %}
-            </div>
-          </div>
-        </article>
+      {% for category in checklist|map(attribute='category')|unique %}
+        <section class="entry-group">
+          <h2>{{ category }}</h2>
+          {% for row in checklist|selectattr('category', 'eq', category) %}
+            <article class="row" data-copy="{{ row.plain_text }}"
+                     data-filter="{{ 'confirmed' if row.availability == 'Confirmed' else 'review' }}">
+              <input id="entry-{{ row.id }}" data-id="{{ row.id }}" type="checkbox" aria-describedby="status-{{ row.id }}">
+              <div class="row-body">
+                <label for="entry-{{ row.id }}">{{ row.name }}</label>
+                <div class="entry-status" id="status-{{ row.id }}">
+                  {{ availability(row.availability) }}
+                  <span>{{ row.configuration }}</span>
+                </div>
+                {% if row.uncertain and row.basis %}<p class="hint">{{ row.basis }}</p>{% endif %}
+                {% if row.alternatives %}
+                  <p class="hint">Also possible &middot; {{ row.alternatives|map(attribute='name')|join(', ') }}</p>
+                {% endif %}
+                {% for line in row.lines %}<p>{{ instruction(line) }}</p>{% endfor %}
+                <div class="sources">
+                  {% for source in row.sources %}
+                    <a href="#item-{{ source.id }}">{{ source.name }} {{ icon('right') }}</a>
+                  {% endfor %}
+                </div>
+              </div>
+            </article>
+          {% endfor %}
+        </section>
       {% else %}
         <p class="empty">No equipment entries yet.</p>
       {% endfor %}
@@ -220,6 +255,9 @@
       </div>
       {% if tasks %}<p class="hint">Check off each task as you walk. Your progress stays separate from the inventory.</p>{% endif %}
       {% for task in tasks %}
+        {% if loop.changed(task.priority) %}
+          <h2>{{ task.priority }} <span class="count">{{ tasks|selectattr('priority', 'eq', task.priority)|list|length }}</span></h2>
+        {% endif %}
         <article class="row" id="task-{{ task.id }}" tabindex="-1">
           <input id="done-{{ task.id }}" data-id="{{ task.id }}" type="checkbox" aria-describedby="question-{{ task.id }}">
           <div class="row-body">

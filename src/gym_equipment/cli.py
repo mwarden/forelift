@@ -54,6 +54,11 @@ def identify_equipment():
     parser.add_argument(
         "--concurrency", type=positive, metavar="N", help="Override CONCURRENCY (1–32)"
     )
+    parser.add_argument(
+        "--benchmark",
+        action="store_true",
+        help="Save the existing inventory and compare a new run on the same photos",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--force", action="store_true", help="Bypass every cache")
     mode.add_argument(
@@ -91,10 +96,11 @@ def identify_equipment():
             raise ValueError("No supported photos found in PHOTOS_DIR.")
         for logger in ("openai", "httpx", "httpx2", "httpcore", "httpcore2"):
             logging.getLogger(logger).setLevel(logging.CRITICAL)
-        from . import identify
+        from . import benchmark, identify
 
         key = resolve_key()
         ensure_private(cfg.model_dump_json() + "\n".join(str(p) for p in paths), [key])
+        baseline = benchmark.snapshot(paths, [key, *secrets]) if args.benchmark else None
         result = identify.run(
             paths,
             model=cfg.openai_model,
@@ -111,6 +117,8 @@ def identify_equipment():
         print(
             f"equipment.json · {len(result.photos)} photos · {len(result.items)} items · {flagged} to verify"
         )
+        if baseline:
+            print(benchmark.comparison(baseline, result))
 
     execute(parser, run)
 

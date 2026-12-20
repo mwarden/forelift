@@ -13,7 +13,8 @@ function normalize(text) {
 }
 const cards = all(".card").map(card => ({
   card,
-  names: normalize(all("h3, .brand-note, .app-name", card).map(el => el.textContent).join(" ")),
+  names: normalize(all("h3, .brand-note, .app-name, .alternative-name", card)
+    .map(el => el.textContent).join(" ")),
 }));
 function filterGallery() {
   const query = normalize(search.value);
@@ -86,13 +87,33 @@ function storage(callback) {
 function wireProgress(panel) {
   const boxes = all('input[type="checkbox"]', panel);
   if (!boxes.length) return;
+  let visible = boxes;
   const { gym, sample } = document.body.dataset;
   const reset = panel.querySelector(".reset");
   function update() {
-    const done = boxes.filter(box => box.checked).length;
-    panel.querySelector("progress").value = done;
-    panel.querySelector("output").textContent = done + " of " + boxes.length + " complete";
+    const done = visible.filter(box => box.checked).length;
+    const progress = panel.querySelector("progress");
+    progress.max = visible.length;
+    progress.value = done;
+    panel.querySelector("output").textContent = done + " of " + visible.length + " complete";
     reset.disabled = !done;
+  }
+  const filters = all(".entry-filters button", panel);
+  for (const button of filters) {
+    button.addEventListener("click", () => {
+      for (const tab of filters) tab.setAttribute("aria-pressed", String(tab === button));
+      const filter = button.dataset.filter;
+      for (const row of all(".row", panel)) {
+        row.hidden = filter !== "all" && row.dataset.filter !== filter;
+      }
+      for (const group of all(".entry-group", panel)) {
+        group.hidden = !group.querySelector(".row:not([hidden])");
+      }
+      visible = boxes.filter(box => !box.closest(".row").hidden);
+      byId("copy-text").hidden = true;
+      byId("copy-status").textContent = "";
+      update();
+    });
   }
   const key = box => JSON.stringify(["equipment", gym, sample, panel.id, box.dataset.id]);
   for (const box of boxes) {
@@ -106,8 +127,9 @@ function wireProgress(panel) {
     });
   }
   reset.addEventListener("click", () => {
-    if (!confirm("Reset progress for this list?")) return;
-    for (const box of boxes) {
+    const scope = visible.length === boxes.length ? "this list" : "the visible entries";
+    if (!confirm("Reset progress for " + scope + "?")) return;
+    for (const box of visible) {
       box.checked = false;
       storage(db => db.removeItem(key(box)));
     }
@@ -123,6 +145,12 @@ for (const button of all(".print")) {
 byId("copy")?.addEventListener("click", async () => {
   const text = byId("copy-text");
   const status = byId("copy-status");
+  const lines = [text.dataset.title];
+  for (const group of all(".entry-group:not([hidden])")) {
+    lines.push("", group.querySelector("h2").textContent);
+    for (const row of all(".row:not([hidden])", group)) lines.push(row.dataset.copy);
+  }
+  text.value = lines.join("\n");
   try {
     await navigator.clipboard.writeText(text.value);
     text.hidden = true;

@@ -39,6 +39,8 @@ def corrected(inventory: Inventory, changes: Corrections) -> Inventory:
             raise ValueError(f"Unknown or read-only correction field for {item_id}.")
         if "best_photo" in patch and "best_detection_id" not in patch:
             values["best_detection_id"] = ""
+        if "mappings" in patch and "alternatives" not in patch:
+            values["alternatives"] = []
         corrected_item = Item.model_validate(values | patch)
         if "sightings" in patch:
             # Corrections can change geometry, but cannot silently transfer it to a new view.

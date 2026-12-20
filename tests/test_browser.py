@@ -149,6 +149,65 @@ def test_progress_and_copy(sample):
     expect(page.get_by_text("Read the first pair on the lower rack. Is it 25 lb?")).to_be_visible()
 
 
+def test_availability_filter_export_and_progress(sample):
+    page = sample
+    page.set_viewport_size({"width": 320, "height": 720})
+    page.locator('nav a[href="#checklist"]').click()
+    checklist = page.locator("#checklist")
+    filters = checklist.get_by_role("group", name="Filter by availability")
+    checkboxes = checklist.get_by_role("checkbox")
+    dumbbells = checklist.get_by_role("checkbox", name="Dumbbells")
+    expect(dumbbells).to_have_accessible_description("Confirmed Sizes to verify")
+    dumbbells.check()
+    filters.get_by_role("button", name="To review 1").click()
+    expect(checkboxes).to_have_count(1)
+    expect(checkboxes).to_have_accessible_description("Possible Stack recorded")
+    expect(checklist.locator("output")).to_have_text("0 of 1 complete")
+    checkboxes.first.check()
+    filters.get_by_role("button", name="Confirmed 5").click()
+    expect(checkboxes).to_have_count(5)
+    expect(checklist.locator("output")).to_have_text("1 of 5 complete")
+    checklist.get_by_role("button", name="Copy as text").click()
+    expect(page.locator("#copy-status")).to_have_text("Checklist copied.")
+    text = page.evaluate("navigator.clipboard.readText()")
+    assert "Cable Machines" not in text and "Pulldown" not in text
+    assert "Confirmed · Sizes to verify" in text
+    page.emulate_media(media="print")
+    expect(filters).to_be_hidden()
+    expect(checklist.locator("h2:visible")).to_have_text(["Free Weights", "Benches & Racks"])
+    page.emulate_media(media="screen")
+    page.once("dialog", lambda dialog: dialog.accept())
+    checklist.get_by_role("button", name="Reset").click()
+    filters.get_by_role("button", name="All 6").click()
+    expect(checklist.locator("output")).to_have_text("1 of 6 complete")
+    expect(dumbbells).not_to_be_checked()
+    expect(checklist.get_by_role("checkbox", name="Pin-Loaded Cable Lat Pulldown")).to_be_checked()
+    page.locator('nav a[href="#verify"]').click()
+    expect(page.locator("#verify h2")).to_have_text(
+        ["Identify equipment 1", "Configure equipment 1"]
+    )
+
+
+def test_alternative_match_is_searchable_without_adding_an_entry(site, tmp_path, monkeypatch):
+    sample = HERE / "sample"
+    inventory = json.loads((sample / "equipment.json").read_text())
+    machine = next(item for item in inventory["items"] if item["id"] == "lat-pulldown")
+    machine["alternatives"] = [
+        {"catalog_id": "seated-cable-row", "basis": "The low pulley is partly hidden."}
+    ]
+    (tmp_path / "equipment.json").write_text(json.dumps(inventory))
+    monkeypatch.setenv("PHOTOS_DIR", str(sample / "photos"))
+    build(tmp_path)
+    site.goto("/")
+    site.get_by_role("searchbox").fill("seated cable row")
+    expect(site.locator("article:visible h3")).to_have_text(["Lat pulldown"])
+    expect(site.locator(".alternatives")).to_contain_text("The low pulley is partly hidden.")
+    site.locator('nav a[href="#checklist"]').click()
+    checklist = site.locator("#checklist")
+    expect(checklist.get_by_role("checkbox")).to_have_count(6)
+    expect(checklist.get_by_text("Also possible · Seated Cable Row")).to_be_visible()
+
+
 @pytest.mark.parametrize(("width", "height"), [(390, 844), (1440, 900)])
 def test_layout_and_print(sample, width, height):
     page = sample
