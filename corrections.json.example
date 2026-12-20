@@ -1,0 +1,30 @@
+{
+  "items": {
+    "lat-pulldown": {
+      "confidence": "clear",
+      "basis": "Checked the handle attachment and stack in person.",
+      "mappings": [{"catalog_id": "pin-loaded-cable-lat-pulldown"}],
+      "stack": {
+        "ranges": [
+          {"start": 10, "end": 170, "increment": 10, "unit": "lb", "source": "confirmed"}
+        ],
+        "adjustments": []
+      },
+      "checks": []
+    },
+    "dumbbells": {
+      "weights": [
+        {"value": 5, "unit": "lb", "count": 2, "source": "observed"},
+        {"value": 10, "unit": "lb", "count": 2, "source": "observed"},
+        {"value": 15, "unit": "lb", "count": 2, "source": "observed"},
+        {"value": 20, "unit": "lb", "count": 2, "source": "observed"},
+        {"value": 25, "unit": "lb", "count": 2, "source": "confirmed"},
+        {"value": 30, "unit": "lb", "count": 2, "source": "observed"},
+        {"value": 35, "unit": "lb", "count": 2, "source": "observed"},
+        {"value": 40, "unit": "lb", "count": 2, "source": "observed"}
+      ],
+      "checks": []
+    }
+  },
+  "exclude_photos": []
+}

@@ -92,27 +92,13 @@ The [catalog](src/gym_equipment/catalog.json) records 274 names across 13 app ca
 
 ## Apply corrections without another API call
 
-Create an optional `corrections.json` alongside `equipment.json`. Use IDs from your inventory. For example, after confirming a cable machine and checking its stack, a correction might look like this.
+In the project root, copy [`corrections.json.example`](corrections.json.example) to `corrections.json` alongside `equipment.json`. Git ignores the local copy.
 
-```json
-{
-  "items": {
-    "lat-pulldown": {
-      "confidence": "clear",
-      "basis": "Checked the handle attachment and stack in person.",
-      "mappings": [{"catalog_id": "pin-loaded-cable-lat-pulldown"}],
-      "stack": {
-        "ranges": [
-          {"start": 10, "end": 170, "increment": 10, "unit": "lb", "source": "confirmed"}
-        ],
-        "adjustments": []
-      },
-      "checks": []
-    }
-  },
-  "exclude_photos": []
-}
+```sh
+cp -n corrections.json.example corrections.json
 ```
+
+The example shows how to confirm a cable machine's mapping and stack and replace an inferred dumbbell weight with a verified pair. **Replace or remove both sample entries before rebuilding your own guide.** Use item IDs from your `equipment.json` as keys under `items`. Use IDs from the [catalog](src/gym_equipment/catalog.json) for `catalog_id`. To exclude photos, list their filenames in `exclude_photos`, for example `["room-01.jpg"]`.
 
 Run `uv run build_app --serve` again. The builder replaces only the top-level item fields you specify. When editing a list or the stack, supply the entire replacement value. Keep unresolved checks and remove resolved ones. A manually verified weight can use `{"value": 25, "unit": "lb", "count": 2, "source": "confirmed"}`.
 
