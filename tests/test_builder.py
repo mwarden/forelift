@@ -1,0 +1,166 @@
+import json
+from pathlib import Path
+
+import pytest
+from PIL import Image
+from pydantic import ValidationError
+
+from gym_equipment.builder import HERE, Corrections, build, corrected
+from gym_equipment.guide import checklist, facts
+from gym_equipment.imaging import crop_image, load_image
+from gym_equipment.models import Box, Inventory, Mapping, Sighting, Stack, StackRange, Weight
+from gym_equipment.settings import Settings
+
+
+@pytest.fixture
+def demo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    inventory = Inventory.model_validate_json((HERE / "sample/equipment.json").read_text())
+    Path("equipment.json").write_text(inventory.model_dump_json())
+    return inventory
+
+
+def test_checklist(demo):
+    rows = list(checklist(demo.items, "lb"))
+    assert [r["id"] for r in rows] == [
+        "bumper-plates",
+        "dumbbells",
+        "weight-plates",
+        "flat-bench",
+        "power-rack",
+        "pin-loaded-cable-lat-pulldown",
+    ]
+    assert rows[0]["lines"] == [
+        "Edit Weights · 25 lb (Set Qty 2), 35 lb (Set Qty 2), 45 lb (Set Qty 2)"
+    ]
+    assert rows[2]["lines"] == ["Edit Weights · 10 lb"]
+    assert "25 lb" not in str(rows[1])
+    assert rows[-1]["uncertain"]
+    assert rows[-1]["lines"] == ["Range 1 · Range Start 10 lb · Range End 170 lb · Increment 10 lb"]
+    assert Inventory.model_validate_json(demo.model_dump_json()) == demo
+
+
+def test_variants_and_manual_editors(demo):
+    first = demo.items[0]
+    other = first.model_copy(deep=True)
+    other.stack = Stack(ranges=[StackRange(start=5, end=105, increment=5, unit="kg")])
+    rows = list(checklist([first, other], "lb"))
+    assert len(rows) == 1
+    assert len(rows[0]["sources"]) == 2
+    assert "Multiple machines" in rows[0]["lines"][0]
+    assert "105 kg" in rows[0]["lines"][2]
+    other.mappings = [
+        Mapping(catalog_id=k)
+        for k in ["buffalo-bar", "long-resistance-bands", "dip-pull-up-belt-squat-belt"]
+    ]
+    other.weights = [Weight(value=60, unit="lb", count=2)]
+    bar, bands, belt = list(checklist([other], "kg"))
+    assert bar["lines"] == ["Edit Weights · 60 lb"]
+    assert "Edit Inventory" in bands["lines"][0]
+    assert "Edit Base Weight" in belt["lines"][0]
+    assert "27.22 kg" in facts(other, "kg")[0]
+    other.mappings = []
+    assert next(checklist([other], "lb"))["uncertain"]
+
+
+def test_corrections(demo, capsys):
+    changes = Corrections(
+        items={
+            "lat-pulldown": {
+                "confidence": "clear",
+                "checks": [],
+                "mappings": [{"catalog_id": "pin-loaded-cable-lat-pulldown"}],
+            },
+            "dumbbells": {"weights": [{"value": 22.5, "unit": "lb", "source": "confirmed"}]},
+            "missing": {"quantity": 2},
+        }
+    )
+    fixed = corrected(demo, changes)
+    assert "missing" in capsys.readouterr().out
+    assert not fixed.items[0].verify_in_person
+    assert demo.items[0].verify_in_person
+    assert "22.5 lb" in str(list(checklist(fixed.items, "lb")))
+    assert "22.5" not in Path("equipment.json").read_text()
+    with pytest.raises(ValueError):
+        corrected(demo, Corrections(items={"dumbbells": {"sightings": []}}))
+    with pytest.raises(ValueError):
+        corrected(demo, Corrections(exclude_photos=["missing.jpg"]))
+
+
+def test_output_exclusions_and_secrets(demo, capsys, monkeypatch):
+    original = Path("equipment.json")
+    source = HERE / "sample/photos"
+    opts = Settings(gym_name="<Example>", photos_dir=source)
+    sentinel = "private-key-must-never-leak"
+    monkeypatch.setenv("OPENAI_API_KEY", sentinel)
+    build(opts)
+    site = Path("dist")
+    assert len(list(site.glob("room-*"))) == 2
+    assert len(list(site.glob("crop-*"))) == 5
+    assert "&lt;Example&gt;" in (site / "index.html").read_text()
+    assert "Polygon" in Path("equipment-summary.md").read_text()
+    for p in [*site.iterdir(), Path("equipment-summary.md")]:
+        assert sentinel.encode() not in p.read_bytes()
+        assert b"studio.webp" not in p.read_bytes()
+    demo.items[0].sightings.append(
+        Sighting(
+            detection_id="new", photo="strength.webp", bbox=Box(x=12, y=35, width=20, height=40)
+        )
+    )
+    original.write_text(demo.model_dump_json())
+    Path("corrections.json").write_text(json.dumps({"exclude_photos": ["studio.webp"]}))
+    build(opts)
+    assert len(list(site.glob("room-*"))) == 1
+    assert len(list(site.glob("crop-*"))) == 4
+    assert "No photo available" in (site / "index.html").read_text()
+    assert "no eligible photo for dumbbells" in capsys.readouterr().out
+    (site / "secret.txt").write_text("unrelated file")
+    with pytest.raises(ValueError, match="Unexpected file"):
+        build(opts)
+    original.write_text(original.read_text().replace("Lat pulldown", sentinel))
+    with pytest.raises(ValueError, match="configured API key"):
+        build(opts)
+    assert sentinel not in str(capsys.readouterr())
+
+
+def test_image_geometry_metadata_and_fallback(tmp_path):
+    photo = tmp_path / "test.jpg"
+    original = Image.new("RGB", (150, 200), "orange")
+    exif = Image.Exif()
+    exif[274] = 6
+    exif[270] = "sensitive"
+    original.save(photo, exif=exif)
+    before = photo.read_bytes()
+    image = load_image(photo)
+    assert not image.info
+    assert image.size == (200, 150)
+    assert photo.read_bytes() == before
+    box = Box(x=0, y=10, width=20, height=40)
+    assert crop_image(image, box).size == (46, 78)
+    for outline in (None, [], [[1, 2]], [[-1, 0], [15, 0], [50, 20]], [[0, 0], [2, 2], [3, 3]]):
+        view = Sighting(detection_id="one", photo=photo.name, bbox=box, polygon=outline)
+        assert not view.polygon
+    with pytest.raises(ValidationError):
+        Box(x=94, y=0, width=12, height=5)
+    with pytest.raises(ValidationError):
+        Inventory(photos=["../other.png"], items=[])
+
+
+def test_public_allowlist_matches_only_built_assets(demo):
+    build(Settings(), sample=True)
+    public = Path("dist")
+    lines = (public / ".assetsignore").read_text().splitlines()
+    assert lines[0] == "*"
+    assert set(lines[1:]) == {
+        "!/" + path.name for path in public.iterdir() if path.name != ".assetsignore"
+    }
+    assert all(name.endswith((".html", ".js", ".css", ".webp")) for name in lines[1:])
+    config = json.loads((HERE.parents[1] / "wrangler.jsonc").read_text())
+    assert config["assets"] == {"directory": "./dist"}
+    assert "main" not in config
+    for photo in public.glob("*.webp"):
+        with Image.open(photo) as image:
+            assert not image.getexif() and "xmp" not in image.info
+    with pytest.raises(ValueError, match="outside dist"):
+        build(Settings(photos_dir=Path("dist")))

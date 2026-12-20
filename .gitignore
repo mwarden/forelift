@@ -1,2 +1,33 @@
-prompt.txt
-gym-photos/
+# Local notes, references and gym data
+/*.txt
+!/requirements.txt
+screenshots/
+gym-photos/*
+!gym-photos/.gitkeep
+/equipment.json
+/corrections.json
+/equipment-summary.md
+.work/
+.build-*/
+dist/
+.wrangler/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.dev.vars*
+*.key
+*.pem
+secrets.*
+config.local.*
+
+# Python and development tools
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+node_modules/
+.DS_Store

@@ -1,0 +1,32 @@
+[project]
+name = "gym-equipment-identifier"
+version = "0.1.0"
+description = "Turn gym photos into a searchable inventory and a MacroFactor Workouts setup guide."
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "jinja2>=3.1.6,<4",
+    "openai>=3.74.1,<4",
+    "pillow>=12.1,<14",
+    "pillow-heif>=1.2,<3",
+    "pydantic>=2.12,<3",
+    "python-dotenv>=1.2,<2",
+]
+
+[project.scripts]
+identify_equipment = "gym_equipment.cli:identify_equipment"
+build_app = "gym_equipment.cli:build_app"
+
+[dependency-groups]
+dev = ["pytest>=9,<10", "ruff>=0.14,<1", "playwright>=1.57,<2"]
+
+[build-system]
+requires = ["uv_build>=0.10,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "gym_equipment"
+
+[tool.ruff]
+line-length = 100

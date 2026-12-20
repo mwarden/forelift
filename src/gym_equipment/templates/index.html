@@ -1,0 +1,272 @@
+{% macro icon(name) -%}
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
+
+{% macro region(view, interactive=false) -%}
+  {% if view.polygon %}
+    <polygon {% if interactive %}class="hotspot" data-id="{{ view.id }}"{% endif %}
+             points="{{ view.polygon }}" vector-effect="non-scaling-stroke"/>
+  {% else %}
+    <rect {% if interactive %}class="hotspot" data-id="{{ view.id }}"{% endif %}
+          x="{{ view.bbox.x }}" y="{{ view.bbox.y }}"
+          width="{{ view.bbox.width }}" height="{{ view.bbox.height }}"
+          vector-effect="non-scaling-stroke"/>
+  {% endif %}
+{%- endmacro %}
+
+{% macro controls(total, copy=false) %}
+  <div class="actions">
+    {% if copy %}<button id="copy" type="button">{{ icon('copy') }} Copy as text</button>{% endif %}
+    <button class="print" type="button">{{ icon('print') }} Print</button>
+    <button class="reset" type="button" disabled>{{ icon('reset') }} Reset</button>
+  </div>
+  <div class="progress">
+    <progress max="{{ total }}" value="0" aria-label="Completion"></progress>
+    <output>0 of {{ total }} complete</output>
+  </div>
+{% endmacro -%}
+
+{# Keep a weight and its quantity together across line breaks. #}
+{% macro instruction(line) -%}
+  {% if line.startswith('Edit Weights · ') -%}
+    Edit Weights · {% for value in line.split(' · ', 1)[1].split(', ') -%}
+      <span class="weight">{{ value }}{{ ',' if not loop.last else '' }}</span>{{ ' ' if not loop.last else '' }}
+    {%- endfor %}
+  {%- else -%}
+    {{ line }}
+  {%- endif %}
+{%- endmacro -%}
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ gym }} · Equipment guide</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="app.js"></script>
+</head>
+<body data-gym="{{ gym_id }}" data-sample="{{ 'yes' if sample else 'no' }}">
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="icons" aria-hidden="true">
+    <defs>
+      <g id="i-logo">
+        <path d="M2 7V2h5m10 0h5v5M2 17v5h5m10 0h5v-5M4 12h16M6 10v4m3-6v8m6-8v8m3-6v4"/>
+      </g>
+      <g id="i-grid">
+        <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+        <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+        <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+        <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+      </g>
+      <path id="i-list" d="m3 6 2 2 4-5m3 3h9M3 16l2 2 4-5m3 3h9"/>
+      <g id="i-pin">
+        <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/>
+        <circle cx="12" cy="10" r="2.6"/>
+      </g>
+      <g id="i-search"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></g>
+      <path id="i-down" d="m6 9 6 6 6-6"/>
+      <path id="i-right" d="M4 12h16m-6-6 6 6-6 6"/>
+      <path id="i-expand" d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/>
+      <g id="i-zoom"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5m-10.5-14v7m-3.5-3.5h7"/></g>
+      <path id="i-close" d="m6 6 12 12M6 18 18 6"/>
+      <path id="i-reset" d="M3 4v6h6m-6 0a9 9 0 1 1 1 7"/>
+      <g id="i-copy">
+        <rect x="8" y="8" width="13" height="13" rx="2"/>
+        <path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9c0 1 1 2 2 2h1"/>
+      </g>
+      <path id="i-print" d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z"/>
+    </defs>
+  </svg>
+
+  <header>
+    <div class="wrap masthead">
+      <a class="brand" href="#gallery">
+        <span class="logo">{{ icon('logo') }}</span>
+        <span>{{ gym }}</span>
+        {% if sample %}<span class="sample">Sample</span>{% endif %}
+      </a>
+      <nav aria-label="Guide">
+        <a href="#gallery" aria-current="page">{{ icon('grid') }} Gallery</a>
+        <a href="#checklist">{{ icon('list') }} Checklist</a>
+        <a href="#verify">{{ icon('pin') }} Verify in person
+          {% if tasks %}<span class="count">{{ tasks|length }}</span>{% endif %}
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p id="storage-warning" class="notice" role="status" hidden>Storage is unavailable. Progress will last until you close or reload this page.</p>
+    <section id="gallery" aria-labelledby="gallery-title">
+      <div class="heading">
+        <h1 id="gallery-title" tabindex="-1">Equipment gallery</h1>
+        <span id="result-count" role="status">{{ cards|length }} item{{ '' if cards|length == 1 else 's' }}</span>
+      </div>
+      <div class="filters">
+        <label class="search">
+          {{ icon('search') }}
+          <input type="search" id="search" aria-label="Search equipment" placeholder="Search equipment or brands" autocomplete="off">
+        </label>
+        <label class="category">
+          <select id="category" aria-label="Category">
+            <option value="">All categories</option>
+            {% for category in categories %}<option>{{ category }}</option>{% endfor %}
+          </select>
+          {{ icon('down') }}
+        </label>
+        <label class="switch"><input id="verify-only" type="checkbox"> Verify only</label>
+      </div>
+      <div class="empty" id="no-matches" hidden>
+        <h2>No matching equipment</h2>
+        <button type="button" id="clear">Clear filters</button>
+      </div>
+      {% for category in categories %}
+        <section class="group">
+          {% set group = cards|selectattr('category', 'eq', category)|list %}
+          <h2>{{ category }} <span class="count">{{ group|length }}</span></h2>
+          <div class="cards">
+            {% for card in group %}
+              <article id="item-{{ card.id }}" tabindex="-1" class="card" data-category="{{ category }}"
+                       data-verify="{{ 'yes' if card.verify else 'no' }}">
+                {% if card.photo %}
+                  <div class="media">
+                    <button class="photo-open" type="button" data-id="{{ card.id }}"
+                            aria-label="Explore room photo for {{ card.name }}" aria-haspopup="dialog">
+                      <span class="photo">
+                        <img loading="lazy" src="{{ card.photo }}" alt="{{ card.name }} highlighted in the room">
+                        <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
+                          {{ region(card) }}
+                        </svg>
+                      </span>
+                      <span class="corner">{{ icon('expand') }}</span>
+                    </button>
+                    <button class="crop-open" type="button" data-id="{{ card.id }}"
+                            aria-label="Enlarge close-up of {{ card.name }}" aria-haspopup="dialog">
+                      <span class="crop"><img loading="lazy" src="{{ card.crop }}" alt="Close-up of {{ card.name }}"></span>
+                      <img class="backdrop" loading="lazy" src="{{ card.crop }}" alt="">
+                      <span class="corner">{{ icon('zoom') }}</span>
+                    </button>
+                  </div>
+                {% else %}
+                  <div class="media missing">{{ icon('logo') }} No photo available</div>
+                {% endif %}
+                <div class="details">
+                  <div class="item-title">
+                    <h3>{{ card.name }}</h3>
+                    <span class="quantity">Qty {{ card.quantity if card.quantity is not none else 'unknown' }}</span>
+                  </div>
+                  {% if card.brand %}<p class="brand-note">{{ card.brand }}</p>{% endif %}
+                  <div class="mapping">
+                    <span class="caption">MacroFactor</span>
+                    {% for mapping in card.mappings %}
+                      <div>
+                        <span class="app-name">{{ mapping.name }}</span>
+                        {% if mapping.uncertain %}<span class="badge">Uncertain match</span>{% endif %}
+                        <span class="app-category">{{ mapping.category }}</span>
+                      </div>
+                    {% else %}
+                      <div>No confirmed match</div>
+                    {% endfor %}
+                  </div>
+                  {% for fact in card.facts %}<p class="fact">{{ fact }}</p>{% endfor %}
+                  {% if card.confidence != 'clear' %}
+                    <p class="basis"><span class="badge">{{ card.confidence|capitalize }}</span> {{ card.basis }}</p>
+                  {% endif %}
+                  {% if card.verify %}
+                    {% set target = tasks|selectattr('card_id', 'eq', card.id)|first %}
+                    <a class="task-link" href="{{ '#task-' ~ target.id if target else '#verify' }}">
+                      {{ icon('pin') }} Verify in person {{ icon('right') }}
+                    </a>
+                  {% endif %}
+                </div>
+              </article>
+            {% endfor %}
+          </div>
+        </section>
+      {% endfor %}
+    </section>
+
+    <section id="checklist" class="worklist" aria-labelledby="checklist-title" hidden>
+      <div class="heading">
+        <h1 id="checklist-title" tabindex="-1"><span>{{ gym }}</span>MacroFactor checklist</h1>
+        {% if checklist %}{{ controls(checklist|length, copy=true) }}{% endif %}
+      </div>
+      <textarea id="copy-text" hidden readonly aria-label="Checklist text">{{ checklist_text }}</textarea>
+      <p role="status" id="copy-status"></p>
+      {% for row in checklist %}
+        {% if loop.changed(row.category) %}<h2>{{ row.category }}</h2>{% endif %}
+        <article class="row">
+          <input id="entry-{{ row.id }}" data-id="{{ row.id }}" type="checkbox">
+          <div class="row-body">
+            <label for="entry-{{ row.id }}">{{ row.name }}</label>
+            {% if row.uncertain %}<span class="badge">Uncertain match</span>{% endif %}
+            {% for line in row.lines %}<p>{{ instruction(line) }}</p>{% endfor %}
+            <div class="sources">
+              {% for source in row.sources %}
+                <a href="#item-{{ source.id }}">{{ source.name }} {{ icon('right') }}</a>
+              {% endfor %}
+            </div>
+          </div>
+        </article>
+      {% else %}
+        <p class="empty">No equipment entries yet.</p>
+      {% endfor %}
+    </section>
+
+    <section id="verify" class="worklist" aria-labelledby="verify-title" hidden>
+      <div class="heading">
+        <h1 id="verify-title" tabindex="-1"><span>{{ gym }}</span>Verify in person</h1>
+        {% if tasks %}{{ controls(tasks|length) }}{% endif %}
+      </div>
+      {% if tasks %}<p class="hint">Check off each task as you walk. Your progress stays separate from the inventory.</p>{% endif %}
+      {% for task in tasks %}
+        <article class="row" id="task-{{ task.id }}" tabindex="-1">
+          <input id="done-{{ task.id }}" data-id="{{ task.id }}" type="checkbox" aria-describedby="question-{{ task.id }}">
+          <div class="row-body">
+            <label for="done-{{ task.id }}">{{ task.name }}</label>
+            <p id="question-{{ task.id }}">{{ task.text }}</p>
+            <a href="#item-{{ task.card_id }}">View equipment {{ icon('right') }}</a>
+          </div>
+          {% if task.crop %}
+            <button class="crop-open" type="button" data-id="{{ task.card_id }}" aria-haspopup="dialog"
+                    aria-label="Enlarge close-up of {{ task.name }}">
+              <img loading="lazy" src="{{ task.crop }}" alt="Close-up of {{ task.name }}">
+            </button>
+          {% endif %}
+        </article>
+      {% else %}
+        <p class="empty">No equipment needs an in-person check.</p>
+      {% endfor %}
+    </section>
+  </main>
+
+  <dialog id="viewer" aria-labelledby="viewer-title">
+    <div class="viewer-head">
+      <div aria-live="polite">
+        <h2 id="viewer-title"></h2>
+        <p id="viewer-mapping"></p>
+      </div>
+      <button id="close-viewer" aria-label="Close photo" autofocus>{{ icon('close') }}</button>
+    </div>
+    <div id="viewer-content"></div>
+    <a id="view-card" href="#gallery">View equipment {{ icon('right') }}</a>
+  </dialog>
+  {% for url, views in photos.items() %}
+    <template data-photo="{{ url }}">
+      <div class="stage">
+        <span class="photo">
+          <img src="{{ url }}" alt="Room photo with selectable equipment">
+          <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
+            {% for view in views %}{{ region(view, interactive=true) }}{% endfor %}
+          </svg>
+        </span>
+      </div>
+      <div class="neighbors" role="group" aria-label="Equipment in this photo">
+        {% for view in views|unique(attribute='id') %}
+          <button class="neighbor" type="button" data-id="{{ view.id }}">{{ view.name }}</button>
+        {% endfor %}
+      </div>
+    </template>
+  {% endfor %}
+</body>
+</html>

@@ -1,0 +1,194 @@
+"""Exercise the generated site over localhost using only the bundled synthetic photos."""
+
+import json
+import os
+import subprocess
+import sys
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+import pytest
+from playwright.sync_api import Error, expect, sync_playwright
+
+from gym_equipment.builder import HERE
+
+
+@pytest.fixture(scope="module")
+def browser():
+    path = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+    with sync_playwright() as playwright:
+        try:
+            chromium = playwright.chromium.launch(executable_path=path)
+        except Error as error:
+            if not path and "Executable doesn't exist" in str(error):
+                pytest.skip("Install Chromium with uv run playwright install chromium")
+            raise
+        yield chromium
+        chromium.close()
+
+
+@pytest.fixture
+def site(browser, tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    handler = partial(SimpleHTTPRequestHandler, directory=tmp_path / "dist")
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with browser.new_context(
+                base_url=f"http://127.0.0.1:{server.server_port}",
+                permissions=["clipboard-read", "clipboard-write"],
+                has_touch=True,
+            ) as context:
+                page = context.new_page()
+                page.set_default_timeout(5000)
+                yield page
+                assert not page.page_errors()
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def build(tmp_path, *args):
+    subprocess.run([Path(sys.executable).with_name("build_app"), *args], cwd=tmp_path, check=True)
+
+
+@pytest.fixture
+def sample(site, tmp_path):
+    build(tmp_path, "--sample")
+    site.goto("/")
+    return site
+
+
+def test_gallery_filters_and_photo_navigation(sample):
+    page = sample
+    page.set_viewport_size({"width": 390, "height": 844})
+    search = page.get_by_role("searchbox")
+    titles = page.locator("article:visible h3")
+    expect(titles).to_have_count(5)
+    page.get_by_label("Category").select_option("Free weights")
+    expect(titles).to_have_text(["Hex dumbbells", "Plate set"])
+    page.get_by_label("Verify only").check()
+    expect(titles).to_have_text(["Hex dumbbells"])
+    search.fill("plates")
+    expect(page.locator("#result-count")).to_have_text("0 of 5 items")
+    page.get_by_role("button", name="Clear filters").click()
+    expect(titles).to_have_count(5)
+
+    for query in ("squat", "POWER-RACK"):
+        search.fill(query)
+        expect(titles).to_have_text(["Squat rack"])
+    page.get_by_role("button", name="Explore room photo for Squat rack").tap()
+    viewer = page.get_by_role("dialog", name="Squat rack")
+    image = viewer.get_by_role("img")
+    image.evaluate("img => img.decode()")
+    photo = image.bounding_box()
+    # Measure the SVG geometry itself, excluding the stroke around the selection.
+    rect = viewer.locator("rect.selected").evaluate(
+        """r => {
+            const {x, y, width, height} = r.getBoundingClientRect();
+            return {x, y, width, height};
+        }"""
+    )
+    assert rect == pytest.approx(
+        {
+            "x": photo["x"] + 0.24 * photo["width"],
+            "y": photo["y"] + 0.13 * photo["height"],
+            "width": 0.38 * photo["width"],
+            "height": 0.71 * photo["height"],
+        },
+        abs=1,
+    )
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("button", name="Plate set").press("Enter")
+    expect(dialog).to_have_accessible_name("Plate set")
+    bench = dialog.locator("polygon")
+    expect(bench).to_have_attribute("points", "21.7,77 39.8,64.5 44,66.6 44,82 33.6,94 22,90.5")
+    bench.tap()
+    expect(dialog.get_by_role("button", name="Flat bench", pressed=True)).to_be_visible()
+    dialog.get_by_role("link", name="View equipment").click()
+    expect(page.locator("#item-flat-bench")).to_be_focused()
+    expect(search).to_have_value("")
+    page.get_by_role("button", name="Enlarge close-up of Flat bench").tap()
+    expect(dialog.get_by_role("img", name="Close-up of Flat bench")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+
+
+def test_progress_and_copy(sample):
+    page = sample
+    page.locator("#item-dumbbells").get_by_role("link", name="Verify in person").click()
+    task = page.get_by_role("checkbox", name="Hex dumbbells")
+    task.check()
+    page.get_by_role("navigation").get_by_text("Checklist").click()
+    checklist = page.locator("#checklist")
+    dumbbells = checklist.get_by_role("checkbox", name="Dumbbells")
+    expect(dumbbells).not_to_be_checked()
+    dumbbells.check()
+    page.reload()
+    expect(dumbbells).to_be_checked()
+    expect(checklist.locator("output")).to_have_text("1 of 6 complete")
+
+    page.get_by_role("button", name="Copy as text").click()
+    expect(page.locator("#copy-status")).to_have_text("Checklist copied.")
+    text = page.evaluate("navigator.clipboard.readText()")
+    assert "[ ] Pin-Loaded Cable Lat Pulldown (uncertain match)" in text
+    assert "Range Start 10 lb · Range End 170 lb · Increment 10 lb" in text
+    line = text.split("[ ] Dumbbells\n")[1].splitlines()[0].strip()
+    assert "20 lb (Set Qty 2)" in line and "25 lb" not in line
+    expect(checklist.get_by_text(line, exact=True)).to_be_visible()
+
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Reset").click()
+    page.reload()
+    expect(checklist.locator("output")).to_have_text("0 of 6 complete")
+    page.get_by_role("navigation").get_by_text("Verify in person").click()
+    expect(task).to_be_checked()
+    expect(page.get_by_text("Read the first pair on the lower rack. Is it 25 lb?")).to_be_visible()
+
+
+@pytest.mark.parametrize(("width", "height"), [(390, 844), (1440, 900)])
+def test_layout_and_print(sample, width, height):
+    page = sample
+    page.set_viewport_size({"width": width, "height": height})
+    page.evaluate("window.print = () => { window.printed = location.hash }")
+    for panel in ("#gallery", "#checklist", "#verify"):
+        page.locator(f'nav a[href="{panel}"]').click()
+        expect(page.locator("main > section:visible")).to_have_id(panel[1:])
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if panel == "#gallery":
+            continue
+        page.get_by_role("button", name="Print").click()
+        assert page.evaluate("window.printed") == panel
+        page.emulate_media(media="print")
+        expect(page.locator("main > section:visible")).to_have_id(panel[1:])
+        expect(page.locator("header, .actions, .progress").filter(visible=True)).to_have_count(0)
+        expect(page.get_by_role("checkbox").first).to_be_visible()
+        expect(page.get_by_role("article").first).to_have_css("break-inside", "avoid")
+        page.emulate_media(media="screen")
+
+
+def test_rebuild_resets_only_changed_instructions(site, tmp_path, monkeypatch):
+    sample = HERE / "sample"
+    (tmp_path / "equipment.json").write_bytes((sample / "equipment.json").read_bytes())
+    monkeypatch.setenv("PHOTOS_DIR", str(sample / "photos"))
+    monkeypatch.setenv("GYM_NAME", "Example")
+    build(tmp_path)
+    site.goto("/#checklist")
+    rack = site.get_by_role("checkbox", name="Power Rack")
+    lat = site.get_by_role("checkbox", name="Pin-Loaded Cable Lat Pulldown")
+    rack.check()
+    lat.check()
+    stack = {"ranges": [{"start": 10, "end": 180, "increment": 10, "unit": "lb"}]}
+    edits = {"items": {"lat-pulldown": {"stack": stack, "brand_model_note": "ExampleCo"}}}
+    (tmp_path / "corrections.json").write_text(json.dumps(edits))
+    build(tmp_path)
+    site.goto("/index.html#checklist")
+    expect(site.locator("#checklist article").get_by_text("Range End 180 lb")).to_be_visible()
+    expect(lat).not_to_be_checked()
+    expect(rack).to_be_checked()
+    site.get_by_role("link", name="Gallery").click()
+    site.get_by_role("searchbox").fill("exampleco")
+    expect(site.locator("article:visible h3")).to_have_text(["Lat pulldown"])

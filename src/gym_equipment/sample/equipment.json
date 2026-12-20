@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "photos": ["strength.webp", "studio.webp"],
+  "items": [
+    {
+      "id": "lat-pulldown",
+      "name": "Lat pulldown",
+      "category": "Cable stations",
+      "quantity": 1,
+      "confidence": "probable",
+      "basis": "An overhead cable runs to a single weight stack behind the seat.",
+      "mappings": [
+        {
+          "catalog_id": "pin-loaded-cable-lat-pulldown",
+          "uncertain": true,
+          "basis": "The handle connection is partly hidden."
+        }
+      ],
+      "stack": {
+        "ranges": [{"start": 10, "end": 170, "increment": 10, "unit": "lb"}]
+      },
+      "checks": ["Check whether the bar detaches from the cable to confirm the MacroFactor match."],
+      "sightings": [
+        {
+          "detection_id": "studio-1",
+          "photo": "studio.webp",
+          "bbox": {"x": 12, "y": 10, "width": 32, "height": 85}
+        }
+      ],
+      "best_photo": "studio.webp"
+    },
+    {
+      "id": "power-rack",
+      "name": "Squat rack",
+      "category": "Racks, benches and platforms",
+      "quantity": 1,
+      "confidence": "clear",
+      "basis": "Four steel uprights with bar hooks and safety rails.",
+      "mappings": [{"catalog_id": "power-rack"}],
+      "sightings": [
+        {
+          "detection_id": "strength-1",
+          "photo": "strength.webp",
+          "bbox": {"x": 24, "y": 13, "width": 38, "height": 71}
+        }
+      ],
+      "best_photo": "strength.webp"
+    },
+    {
+      "id": "flat-bench",
+      "name": "Flat bench",
+      "category": "Racks, benches and platforms",
+      "quantity": 1,
+      "confidence": "clear",
+      "basis": "A level, one-piece pad sits on two fixed legs.",
+      "mappings": [{"catalog_id": "flat-bench"}],
+      "sightings": [
+        {
+          "detection_id": "strength-2",
+          "photo": "strength.webp",
+          "bbox": {"x": 21, "y": 64, "width": 24, "height": 30},
+          "polygon": [[21.7,77],[39.8,64.5],[44,66.6],[44,82],[33.6,94],[22,90.5]]
+        }
+      ],
+      "highlight_note": "Outline the bench in front of the rack.",
+      "best_photo": "strength.webp"
+    },
+    {
+      "id": "dumbbells",
+      "name": "Hex dumbbells",
+      "category": "Free weights",
+      "quantity": 1,
+      "confidence": "clear",
+      "basis": "Two rows of fixed dumbbells with matching pairs.",
+      "mappings": [{"catalog_id": "dumbbells"}],
+      "weights": [
+        {"value": 5, "unit": "lb", "count": 2},
+        {"value": 10, "unit": "lb", "count": 2},
+        {"value": 15, "unit": "lb", "count": 2},
+        {"value": 20, "unit": "lb", "count": 2},
+        {"value": 25, "unit": "lb", "source": "inferred"},
+        {"value": 30, "unit": "lb", "count": 2},
+        {"value": 35, "unit": "lb", "count": 2},
+        {"value": 40, "unit": "lb", "count": 2}
+      ],
+      "checks": ["Read the first pair on the lower rack. Is it 25 lb?"],
+      "sightings": [
+        {
+          "detection_id": "studio-2",
+          "photo": "studio.webp",
+          "bbox": {"x": 49, "y": 43, "width": 38, "height": 43}
+        }
+      ],
+      "best_photo": "studio.webp"
+    },
+    {
+      "id": "plates",
+      "name": "Plate set",
+      "category": "Free weights",
+      "quantity": 1,
+      "confidence": "clear",
+      "basis": "Four pairs with visible size markings.",
+      "mappings": [{"catalog_id": "bumper-plates"}, {"catalog_id": "weight-plates"}],
+      "weights": [
+        {"value": 10, "unit": "lb", "kind": "iron", "pairs": 1},
+        {"value": 25, "unit": "lb", "kind": "bumper", "count": 2},
+        {"value": 35, "unit": "lb", "kind": "bumper", "count": 2},
+        {"value": 45, "unit": "lb", "kind": "bumper", "count": 2}
+      ],
+      "sightings": [
+        {
+          "detection_id": "strength-3",
+          "photo": "strength.webp",
+          "bbox": {"x": 55, "y": 69, "width": 43, "height": 31}
+        }
+      ],
+      "best_photo": "strength.webp"
+    }
+  ]
+}
