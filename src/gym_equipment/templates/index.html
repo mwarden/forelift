@@ -107,6 +107,11 @@
         <path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9c0 1 1 2 2 2h1"/>
       </g>
       <path id="i-print" d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z"/>
+      <g id="i-image-off">
+        <path d="m2 2 20 20M10.4 10.4a2 2 0 1 1-2.8-2.8M21 15l-3.1-3.1a2 2 0 0 0-2.8 0l-.6.6"/>
+        <path d="M3.6 3.6A2 2 0 0 0 3 5v14a2 2 0 0 0 2 2h14a2 2 0 0 0 1.4-.6"/>
+        <path d="M21 15V5a2 2 0 0 0-2-2H9M5 17l4.5-4.5"/>
+      </g>
     </defs>
   </svg>
 
@@ -193,7 +198,7 @@
                     </button>
                   </div>
                 {% else %}
-                  <div class="media missing">{{ icon('logo') }} No photo available</div>
+                  <div class="media missing">{{ icon('image-off') }} No photo available</div>
                 {% endif %}
                 <div class="details">
                   <div class="item-title">
@@ -217,8 +222,8 @@
                     {% for mapping in card.mappings %}
                       <div>
                         <span class="app-name">{{ mapping.name }}</span>
-                        {% if mapping.uncertain %}<span class="badge">Uncertain match</span>{% endif %}
                         <span class="app-category">{{ mapping.category }}</span>
+                        {% if mapping.uncertain %}<span class="badge">Uncertain match</span>{% endif %}
                       </div>
                     {% else %}
                       <div>No confirmed match</div>
