@@ -1,6 +1,7 @@
 """Compose the gallery, manual entry instructions and walk-through from one inventory."""
 
-from collections import defaultdict
+import re
+from collections import Counter, defaultdict
 from hashlib import sha256
 from itertools import groupby
 
@@ -21,6 +22,86 @@ TASK_LABELS = {
     "capability": "Check capabilities",
     "configuration": "Configure equipment",
 }
+_CONNECTORS = {"a", "an", "and", "by", "for", "in", "of", "on", "or", "the", "to", "with"}
+_PROPER_WORDS = {"bosu", "bulgarian", "coaster", "nordic", "pilates", "roman", "smith", "swiss"}
+
+
+def _is_acronym(word: str) -> bool:
+    return (
+        word.isalpha() and word.isupper() and (len(word) <= 3 or not re.search(r"[AEIOUY]", word))
+    )
+
+
+def _lower_part(part: str, *, is_first_word: bool, is_first_part: bool) -> str:
+    if not part or not any(ch.isalpha() for ch in part):
+        return part
+    if _is_acronym(part) or part.casefold() in _PROPER_WORDS:
+        return part
+    if any(ch.isupper() for ch in part[1:]):
+        return part
+    if is_first_word and is_first_part:
+        return part
+    return part.lower()
+
+
+def normalize_name(name: str) -> str:
+    """Normalize Title Case equipment names to sentence case while preserving acronyms and proper nouns."""
+    words = name.split()
+    content = [
+        w for w in words if any(ch.isalpha() for ch in w) and w.casefold() not in _CONNECTORS
+    ]
+    if len(content) < 2:
+        return name
+    parts = [p for w in content for p in w.split("-") if any(ch.isalpha() for ch in p)]
+    if not all(p[0].isupper() for p in parts):
+        return name
+    result = []
+    for word_index, word in enumerate(words):
+        if "-" in word:
+            subparts = word.split("-")
+            normalized = []
+            for part_index, part in enumerate(subparts):
+                if part_index == 0 and len(part) == 1 and part.isupper():
+                    normalized.append(part)
+                else:
+                    normalized.append(
+                        _lower_part(
+                            part, is_first_word=word_index == 0, is_first_part=part_index == 0
+                        )
+                    )
+            result.append("-".join(normalized))
+        else:
+            result.append(_lower_part(word, is_first_word=word_index == 0, is_first_part=True))
+    return " ".join(result)
+
+
+def normalize_brand(text: str) -> str:
+    """Convert shouting all-caps brand words to Title Case while preserving acronyms and model codes."""
+    if not text:
+        return ""
+    return re.sub(
+        r"\b[A-Z]{4,}\b",
+        lambda m: m.group(0).capitalize() if re.search(r"[AEIOUY]", m.group(0)) else m.group(0),
+        text,
+    )
+
+
+def display_names(items: list[Item]) -> dict[str, str]:
+    """Return normalized functional names, disambiguating duplicate names across distinct items."""
+    seen: dict[str, str] = {}
+    for item in items:
+        seen.setdefault(item.id, normalize_name(item.name))
+    counts = Counter(name.casefold() for name in seen.values())
+    ordinals: dict[str, int] = defaultdict(int)
+    resolved: dict[str, str] = {}
+    for item_id, base in seen.items():
+        key = base.casefold()
+        if counts[key] > 1:
+            ordinals[key] += 1
+            resolved[item_id] = f"{base} ({ordinals[key]})"
+        else:
+            resolved[item_id] = base
+    return resolved
 
 
 def digest(text: str) -> str:
@@ -138,10 +219,13 @@ def _alternatives(items: list[Item]) -> list[dict]:
     return list(choices.values())
 
 
-def movements(items: list[Item], *, include_sources: bool = True) -> list[dict]:
+def movements(
+    items: list[Item], *, include_sources: bool = True, names: dict[str, str] | None = None
+) -> list[dict]:
     """List distinct exercises and their supporting equipment, strongest evidence first."""
     # Rank only the evidence for the exercise. A clear movement can come from
     # an unidentified machine, and a known machine may have no visible movement.
+    labels = names or display_names(items)
     evidence = sorted(
         ((m, item) for item in items for m in item.movements),
         key=lambda pair: (LEVELS.index(pair[0].level), pair[0].name.casefold(), pair[1].id),
@@ -159,7 +243,9 @@ def movements(items: list[Item], *, include_sources: bool = True) -> list[dict]:
         if include_sources:
             sources = by_name[key].setdefault("sources", [])
             if not any(source["id"] == item.id for source in sources):
-                sources.append({"id": item.id, "name": item.name, "availability": availability})
+                sources.append(
+                    {"id": item.id, "name": labels[item.id], "availability": availability}
+                )
     return list(by_name.values())
 
 
@@ -173,9 +259,9 @@ def _condition(item: Item) -> str:
     return f"{seen} · {marked}. {item.condition.note}"
 
 
-def _warnings(items: list[Item]) -> list[str]:
+def _warnings(items: list[Item], names: dict[str, str]) -> list[str]:
     return [
-        (f"{item.name} · " if len(items) > 1 else "") + _condition(item)
+        (f"{names[item.id]} · " if len(items) > 1 else "") + _condition(item)
         for item in items
         if item.condition
     ]
@@ -209,7 +295,7 @@ def _configuration(item: Item, entry: dict) -> tuple[str, bool]:
 
 
 def _setup(
-    sources: list[Item], entry: dict, units: str, uncertain: bool
+    sources: list[Item], entry: dict, units: str, uncertain: bool, names: dict[str, str]
 ) -> tuple[str, bool, list[str]]:
     if sources[0].unavailable:
         return "Skip for now", False, ["Leave this entry off until service is restored."]
@@ -222,7 +308,7 @@ def _setup(
     ):
         lines = ["Multiple machines share this entry. Check which configuration to use."]
         for index, (item, (_, variant)) in enumerate(zip(sources, variants), 1):
-            lines.append(f"{index}. {item.name} · " + " / ".join(variant))
+            lines.append(f"{index}. {names[item.id]} · " + " / ".join(variant))
         return "Multiple configurations", False, lines
     # A specific setup question can still be outstanding even with recorded
     # values. Legacy checks without an explicit kind may concern other details.
@@ -240,7 +326,8 @@ def _match_rank(pair: tuple[Item, Mapping]) -> tuple[bool, int]:
     return item.unavailable, LEVELS.index(_availability(item, mapping))
 
 
-def checklist(items: list[Item], units: str):
+def checklist(items: list[Item], units: str, *, names: dict[str, str] | None = None):
+    labels = names or display_names(items)
     by_id = defaultdict(list)
     for item in items:
         for mapping in item.mappings:
@@ -257,38 +344,38 @@ def checklist(items: list[Item], units: str):
         sources = [pair[0] for pair in matches if _match_rank(pair) == rank]
         unavailable = sources[0].unavailable
         uncertain = level != "confirmed"
-        configuration, ready, lines = _setup(sources, entry, units, uncertain)
+        configuration, ready, lines = _setup(sources, entry, units, uncertain, labels)
         yield {
             **entry,
             "uncertain": uncertain,
             "availability": "Unavailable" if unavailable else level.capitalize(),
             "unavailable": unavailable,
-            "warnings": _warnings(linked),
+            "warnings": _warnings(linked, labels),
             "configuration": configuration,
             "ready": ready,
             "basis": (matches[0][1].basis or sources[0].basis) if uncertain else "",
             "alternatives": _alternatives(sources) if uncertain else [],
-            "movements": movements(linked) if uncertain else [],
+            "movements": movements(linked, names=labels) if uncertain else [],
             "lines": lines,
-            "sources": [{"id": i.id, "name": i.name} for i in linked],
+            "sources": [{"id": i.id, "name": labels[i.id]} for i in linked],
         }
     for item in items:
         if not item.mappings and item.category != "Accessories and other":
             yield {
                 "id": "unmatched-" + item.id,
                 "category": "Needs a match",
-                "name": item.name,
+                "name": labels[item.id],
                 "uncertain": True,
                 "availability": "Unmatched",
                 "unavailable": item.unavailable,
-                "warnings": _warnings([item]),
+                "warnings": _warnings([item], labels),
                 "configuration": "No catalog entry established",
                 "ready": False,
                 "basis": item.basis,
                 "alternatives": _alternatives([item]),
-                "movements": movements([item]),
+                "movements": movements([item], names=labels),
                 "lines": ["No entry to enable yet."],
-                "sources": [{"id": item.id, "name": item.name}],
+                "sources": [{"id": item.id, "name": labels[item.id]}],
             }
 
 
@@ -320,21 +407,27 @@ def guide(
     # Section order follows its strongest item. The checklist keeps catalog order.
     items = sorted(
         inventory.items,
-        key=lambda i: (_priority(i), CATEGORIES.index(i.category), i.name.casefold()),
+        key=lambda i: (
+            _priority(i),
+            CATEGORIES.index(i.category),
+            normalize_name(i.name).casefold(),
+        ),
     )
+    names = display_names(items)
     for item in items:
         verify = item.checks
+        name = names[item.id]
         card = {
             "id": item.id,
-            "name": item.name,
+            "name": name,
             "category": item.category,
             "quantity": item.quantity,
             "condition": _condition(item),
             "unavailable": item.unavailable,
-            "brand": item.brand_model_note,
+            "brand": normalize_brand(item.brand_model_note),
             "confidence": item.confidence,
             "availability": AVAILABILITY[item.confidence].capitalize(),
-            "movements": movements([item], include_sources=False),
+            "movements": movements([item], include_sources=False, names=names),
             "alternatives": _alternatives([item]),
             "basis": item.basis,
             "facts": facts(item, units),
@@ -353,16 +446,20 @@ def guide(
             tasks[kind].append(
                 {
                     "id": item.id + "-" + digest(task),
-                    "name": item.name,
+                    "name": name,
                     "card_id": item.id,
                     "crop": card["crop"],
                     "text": task,
                     "priority": TASK_LABELS[kind],
                 }
             )
-    rows = list(checklist(items, units))
+    rows = list(checklist(items, units, names=names))
     for row in rows:
         row["plain_text"] = _plain_text(row)
+    labeled_photos = {
+        url: [{**view, "name": names.get(view["id"], view["name"])} for view in views]
+        for url, views in photos.items()
+    }
     return {
         "gym": gym,
         "gym_id": digest(f"{sample}:{gym}"),
@@ -370,9 +467,9 @@ def guide(
         "sample": sample,
         "categories": list(dict.fromkeys(i.category for i in items)),
         "cards": cards,
-        "movements": movements(items),
+        "movements": movements(items, names=names),
         "tasks": [task for group in tasks.values() for task in group],
-        "photos": photos,
+        "photos": labeled_photos,
         "checklist": rows,
     }
 
@@ -428,21 +525,23 @@ def summary(data: dict, inventory: Inventory) -> str:
         for movement in card["movements"]:
             if movement["availability"] != "Confirmed":
                 issues.append(f"- {card['name']} · Exercise · " + _movement_text(movement))
+    names = {card["id"]: card["name"] for card in data["cards"]}
     for item in inventory.items:
+        label = names.get(item.id, normalize_name(item.name))
         if item.confidence != "clear":
-            issues.append(f"- {item.name} ({item.confidence}) — {item.basis}")
+            issues.append(f"- {label} ({item.confidence}) — {item.basis}")
         if not item.mappings:
-            issues.append(f"- {item.name} — No established MacroFactor match.")
+            issues.append(f"- {label} — No established MacroFactor match.")
         for match in item.mappings:
             if match.uncertain:
                 issues.append(
-                    f"- {item.name} → {CATALOG[match.catalog_id]['name']} — "
+                    f"- {label} → {CATALOG[match.catalog_id]['name']} — "
                     + (match.basis or item.basis)
                 )
         for w in item.weights:
             if w.source == "inferred":
                 issues.append(
-                    f"- {item.name} — {w.value:g} {w.unit} inferred from the pattern, unverified."
+                    f"- {label} — {w.value:g} {w.unit} inferred from the pattern, unverified."
                 )
     lines += issues or ["See the checks above." if data["tasks"] else "None."]
     lines += ["", "## Photo highlights", ""]

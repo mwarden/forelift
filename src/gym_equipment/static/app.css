@@ -100,6 +100,20 @@
 body, h1, h2, h3, p { margin: 0; }
 body { overflow-wrap: anywhere; padding-bottom: var(--space-12); }
 
+.skip-link {
+  position: fixed;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: 10;
+  padding: var(--space-2) var(--space-4);
+  min-height: 2.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--brand-deep);
+  color: var(--ink-inverse);
+  transform: translateY(-200%);
+}
+.skip-link:focus-visible { transform: translateY(0); color: var(--ink-inverse); }
+
 .icons { position: absolute; }
 .icon {
   width: 1.2em;
@@ -114,7 +128,7 @@ body { overflow-wrap: anywhere; padding-bottom: var(--space-12); }
 
 h1, h2, h3 { line-height: 1.2; letter-spacing: -0.025em; }
 h1 { font-size: var(--text-display); line-height: 1.15; letter-spacing: -0.04em; }
-h1:focus { outline: 0; }
+h1:focus, main:focus { outline: 0; }
 h2 { font-size: var(--text-section); }
 h3 { font-size: var(--text-heading); }
 
@@ -300,6 +314,8 @@ input::placeholder { color: var(--ink-placeholder); opacity: 1; }
 select { padding-right: 2.5rem; appearance: none; text-overflow: ellipsis; }
 
 .switch {
+  display: inline-flex;
+  align-items: center;
   min-height: 2.875rem;
   gap: var(--space-2);
   font-weight: 600;
@@ -581,7 +597,16 @@ output {
 #copy-status:not(:empty) { margin-top: var(--space-2); }
 textarea { width: 100%; min-height: 9rem; padding: var(--space-3); font-size: var(--text-body); }
 
-.entry-filters { display: flex; gap: var(--space-2); margin-bottom: var(--space-3); }
+.worklist-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.entry-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.hide-done { margin-left: auto; }
 .entry-filters button { gap: var(--space-2); color: var(--ink-secondary); }
 .entry-filters button span {
   font-size: var(--text-xs);
@@ -694,6 +719,20 @@ dialog::backdrop { background: var(--surface-scrim); }
 }
 #view-card { margin-top: var(--space-3); min-height: 2.75rem; }
 
+.confirm-dialog { max-width: min(92vw, 26rem); padding: var(--space-5); }
+.confirm-dialog p { margin-top: var(--space-2); color: var(--ink-secondary); }
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+button.danger {
+  color: var(--ink-inverse);
+  background: var(--status-danger-fg);
+  border-color: var(--status-danger-fg);
+}
+
 @media (hover: hover) {
   .hotspot:hover:not(.selected) { fill: var(--overlay-hotspot-hover); }
   #exercise-guide summary:hover { background: var(--brand-tint-hover); }
@@ -712,10 +751,12 @@ dialog::backdrop { background: var(--surface-scrim); }
   .entry-filters button:enabled:hover,
   .neighbor:hover,
   #close-viewer:hover,
-  #clear:hover {
+  #clear:hover,
+  #cancel-reset:hover {
     border-color: var(--brand-primary);
     box-shadow: 0 0 0 1px var(--brand-primary);
   }
+  button.danger:enabled:hover { opacity: 0.88; }
   .media button:hover .corner { background: var(--brand-primary); }
 }
 
@@ -757,7 +798,9 @@ dialog::backdrop { background: var(--surface-scrim); }
   .corner .icon { width: 1rem; }
   .actions { gap: var(--space-2); }
   .actions button { padding-inline: var(--space-3); gap: var(--space-1); }
-  .entry-filters { gap: var(--space-1); }
+  .worklist-bar { gap: var(--space-2); }
+  .hide-done { margin-left: 0; }
+  .entry-filters { gap: var(--space-1); width: 100%; }
   .entry-filters button { padding-inline: var(--space-2); gap: var(--space-1); flex: auto; }
   .entry-status { display: flex; margin-top: var(--space-1); }
   .row { gap: var(--space-3); padding: var(--space-4) var(--space-3); }
@@ -788,8 +831,8 @@ dialog::backdrop { background: var(--surface-scrim); }
 @media print {
   @page { margin: 14mm; }
   :root { font-size: 10pt; background: white; color: black; }
-  header, .actions, .filters, .entry-filters, .progress, .sources, .row a, dialog,
-  #copy-status, #copy-text, #storage-warning, .corner, .backdrop, .worklist > .hint {
+  header, .skip-link, .actions, .filters, .worklist-bar, .entry-filters, .progress, .sources, .row a, dialog,
+  #copy-status, #copy-text, #storage-warning, .corner, .backdrop, .all-done, .worklist > .hint {
     display: none !important;
   }
   .wrap, .worklist { max-width: none; width: 100%; }

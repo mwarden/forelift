@@ -327,3 +327,59 @@ def test_manual_conditions_and_questions_must_belong_to_the_right_item(demo):
     item.check_kinds = {question: "identity"}
     repaired = corrected(demo, Corrections(items={item.id: {"checks": []}}))
     assert not repaired.items[0].check_kinds
+
+
+def test_name_and_brand_normalization_and_disambiguation(demo):
+    from gym_equipment.guide import guide, normalize_brand, normalize_name, summary
+
+    assert normalize_name("Decline Abdominal Bench") == "Decline abdominal bench"
+    assert normalize_name("Dual-Stack Cable Crossover") == "Dual-stack cable crossover"
+    assert (
+        normalize_name("Rig-Mounted Straight Pull-Up Bars") == "Rig-mounted straight pull-up bars"
+    )
+    assert normalize_name("Ab Coaster") == "Ab Coaster"
+    assert normalize_name("EZ Curl Bar") == "EZ curl bar"
+    assert normalize_name("T-Bar Row") == "T-bar row"
+    assert normalize_name("Squat rack") == "Squat rack"
+
+    assert normalize_brand("MATRIX") == "Matrix"
+    assert normalize_brand("VALOR FITNESS") == "Valor Fitness"
+    assert normalize_brand("TRX") == "TRX"
+    assert normalize_brand("S22i") == "S22i"
+    assert normalize_brand("Octane Fitness") == "Octane Fitness"
+
+    first = demo.items[0].model_copy(deep=True)
+    first.id = "machine-a"
+    first.name = "Selectorized Weight-Stack Station"
+    first.brand_model_note = "VALOR FITNESS"
+    second = demo.items[0].model_copy(deep=True)
+    second.id = "machine-b"
+    second.name = "Selectorized weight-stack station"
+    second.sightings[0].detection_id = "studio-9"
+    for movement in second.movements:
+        movement.views = ["studio-9"]
+    inv = Inventory(photos=demo.photos, items=[first, second])
+    photos = {
+        "room-a.webp": [
+            {"id": "machine-a", "name": first.name, "bbox": first.bbox.model_dump(), "polygon": ""},
+            {
+                "id": "machine-b",
+                "name": second.name,
+                "bbox": second.bbox.model_dump(),
+                "polygon": "",
+            },
+        ]
+    }
+    data = guide(inv, "Demo", "lb", False, {}, photos)
+    assert [c["name"] for c in data["cards"]] == [
+        "Selectorized weight-stack station (1)",
+        "Selectorized weight-stack station (2)",
+    ]
+    assert data["cards"][0]["brand"] == "Valor Fitness"
+    assert [v["name"] for v in data["photos"]["room-a.webp"]] == [
+        "Selectorized weight-stack station (1)",
+        "Selectorized weight-stack station (2)",
+    ]
+    report = summary(data, inv)
+    assert "Selectorized weight-stack station (1)" in report
+    assert "Selectorized weight-stack station (2)" in report

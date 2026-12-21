@@ -140,8 +140,13 @@ def test_progress_and_copy(sample):
     assert "20 lb (Set Qty 2)" in line and "25 lb" not in line
     expect(checklist.get_by_text(line, exact=True)).to_be_visible()
 
-    page.once("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Reset").click()
+    confirm = page.get_by_role("dialog", name="Reset progress")
+    expect(confirm).to_be_visible()
+    confirm.get_by_role("button", name="Cancel").click()
+    expect(dumbbells).to_be_checked()
+    page.get_by_role("button", name="Reset").click()
+    confirm.get_by_role("button", name="Reset").click()
     page.reload()
     expect(checklist.locator("output")).to_have_text("0 of 6 complete")
     page.get_by_role("navigation").get_by_text("Verify in person").click()
@@ -176,8 +181,8 @@ def test_availability_filter_export_and_progress(sample):
     expect(filters).to_be_hidden()
     expect(checklist.locator("h2:visible")).to_have_text(["Free Weights", "Benches & Racks"])
     page.emulate_media(media="screen")
-    page.once("dialog", lambda dialog: dialog.accept())
     checklist.get_by_role("button", name="Reset").click()
+    page.get_by_role("dialog", name="Reset progress").get_by_role("button", name="Reset").click()
     filters.get_by_role("button", name="All 6").click()
     expect(checklist.locator("output")).to_have_text("1 of 6 complete")
     expect(dumbbells).not_to_be_checked()
@@ -406,3 +411,30 @@ def test_rebuild_resets_only_changed_instructions(site, tmp_path, monkeypatch):
     site.get_by_role("link", name="Gallery").click()
     site.get_by_role("searchbox").fill("exampleco")
     expect(site.locator("article:visible h3")).to_have_text(["Lat pulldown"])
+
+
+def test_worklist_filters_hide_completed_and_accessibility_semantics(sample):
+    page = sample
+    expect(page.get_by_role("link", name="Skip to content")).to_be_attached()
+    expect(page.get_by_role("switch", name="Verify only")).to_be_visible()
+
+    page.locator('nav a[href="#verify"]').click()
+    verify = page.locator("#verify")
+    expect(verify.locator("section.entry-group")).to_have_count(2)
+    task_filters = verify.get_by_role("group", name="Filter by task type")
+    task_filters.get_by_role("button", name="Identify equipment 1").click()
+    expect(verify.locator("article.row:visible")).to_have_count(1)
+    expect(verify.locator("output")).to_have_text("0 of 1 complete")
+
+    hide_done = verify.get_by_role("switch", name="Hide completed")
+    verify.get_by_role("checkbox", name="Lat pulldown").check()
+    hide_done.check()
+    expect(verify.locator("article.row:visible")).to_have_count(0)
+    expect(verify.get_by_text("All visible tasks are complete.")).to_be_visible()
+    expect(verify.locator("output")).to_have_text("1 of 1 complete")
+
+    # Following a card's verify link reveals the task even when filtered or hidden as completed.
+    page.locator('nav a[href="#gallery"]').click()
+    page.locator("#item-lat-pulldown").get_by_role("link", name="Verify in person").click()
+    expect(verify.locator("article.row:visible")).to_have_count(2)
+    expect(hide_done).not_to_be_checked()

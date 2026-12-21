@@ -50,15 +50,155 @@ byId("clear").addEventListener("click", () => {
 });
 filterGallery();
 
+// A completed row is valid only while its displayed instructions are unchanged.
+// Store text per ID so rebuilding with reordered rows preserves progress.
+function storage(callback) {
+  try {
+    return callback(localStorage);
+  } catch {
+    byId("storage-warning").hidden = false;
+  }
+}
+
+const confirmDialog = byId("confirm-reset");
+const confirmMessage = byId("confirm-message");
+const cancelReset = byId("cancel-reset");
+const acceptReset = byId("accept-reset");
+let pendingReset = null;
+
+function askReset(scope, onConfirm) {
+  confirmMessage.textContent = "Reset progress for " + scope + "?";
+  pendingReset = onConfirm;
+  confirmDialog.showModal();
+  cancelReset.focus();
+}
+cancelReset.addEventListener("click", () => {
+  pendingReset = null;
+  confirmDialog.close();
+});
+acceptReset.addEventListener("click", () => {
+  const action = pendingReset;
+  pendingReset = null;
+  confirmDialog.close();
+  action?.();
+});
+confirmDialog.addEventListener("close", () => { pendingReset = null; });
+confirmDialog.addEventListener("click", event => {
+  if (event.target !== confirmDialog) return;
+  const bounds = confirmDialog.getBoundingClientRect();
+  if (event.clientX < bounds.left || event.clientX > bounds.right ||
+      event.clientY < bounds.top || event.clientY > bounds.bottom) confirmDialog.close();
+});
+
+const worklistResetters = new Map();
+
+function wireProgress(panel) {
+  const boxes = all('.row input[type="checkbox"]', panel);
+  if (!boxes.length) return;
+  let activeFilter = "all";
+  const reset = panel.querySelector(".reset");
+  const hideCompleted = panel.querySelector(".hide-completed");
+  const allDoneNotice = panel.querySelector(".all-done");
+  const filters = all(".entry-filters button", panel);
+  const { gym, sample } = document.body.dataset;
+
+  function scopedBoxes() {
+    return boxes.filter(box => {
+      const row = box.closest(".row");
+      return activeFilter === "all" || row.dataset.filter === activeFilter;
+    });
+  }
+  function applyFilters() {
+    const hideDone = Boolean(hideCompleted?.checked);
+    let shown = 0;
+    for (const row of all(".row", panel)) {
+      const box = row.querySelector('input[type="checkbox"]');
+      const matchesFilter = activeFilter === "all" || row.dataset.filter === activeFilter;
+      row.hidden = !matchesFilter || (hideDone && box.checked);
+      if (!row.hidden) shown++;
+    }
+    for (const group of all(".entry-group", panel)) {
+      group.hidden = !group.querySelector(".row:not([hidden])");
+    }
+    const scoped = scopedBoxes();
+    const done = scoped.filter(box => box.checked).length;
+    const progress = panel.querySelector("progress");
+    progress.max = scoped.length;
+    progress.value = done;
+    panel.querySelector("output").textContent = done + " of " + scoped.length + " complete";
+    reset.disabled = !done;
+    if (allDoneNotice) allDoneNotice.hidden = !(hideDone && scoped.length > 0 && shown === 0);
+  }
+  function showAll() {
+    activeFilter = "all";
+    for (const tab of filters) tab.setAttribute("aria-pressed", String(tab.dataset.filter === "all"));
+    if (hideCompleted) hideCompleted.checked = false;
+    applyFilters();
+  }
+  worklistResetters.set(panel, showAll);
+
+  for (const button of filters) {
+    button.addEventListener("click", () => {
+      for (const tab of filters) tab.setAttribute("aria-pressed", String(tab === button));
+      activeFilter = button.dataset.filter;
+      if (panel.id === "checklist") {
+        byId("copy-text").hidden = true;
+        byId("copy-status").textContent = "";
+      }
+      applyFilters();
+    });
+  }
+  hideCompleted?.addEventListener("change", () => {
+    if (panel.id === "checklist") {
+      byId("copy-text").hidden = true;
+      byId("copy-status").textContent = "";
+    }
+    applyFilters();
+  });
+
+  const key = box => JSON.stringify(["equipment", gym, sample, panel.id, box.dataset.id]);
+  for (const box of boxes) {
+    // Exercise evidence can change without affecting the entry instructions.
+    const body = box.closest(".row").querySelector(".row-body").cloneNode(true);
+    body.querySelector(".exercises")?.remove();
+    const signature = body.textContent.trim();
+    const previous = storage(db => db.getItem(key(box)));
+    box.checked = previous === signature;
+    if (previous && !box.checked) storage(db => db.removeItem(key(box)));
+    box.addEventListener("change", () => {
+      storage(db => box.checked ? db.setItem(key(box), signature) : db.removeItem(key(box)));
+      applyFilters();
+    });
+  }
+  reset.addEventListener("click", () => {
+    const scoped = scopedBoxes();
+    const scope = scoped.length === boxes.length ? "this list" : "the visible entries";
+    askReset(scope, () => {
+      for (const box of scoped) {
+        box.checked = false;
+        storage(db => db.removeItem(key(box)));
+      }
+      applyFilters();
+    });
+  });
+  applyFilters();
+}
+all(".worklist").forEach(wireProgress);
+
 // Fragment links work as bookmarks, including links to filtered-out items.
 const panels = all("main > section");
 function navigate() {
-  const target = byId(location.hash.slice(1));
+  const hash = location.hash.slice(1);
+  if (hash === "main") return;
+  const target = byId(hash);
   const detail = target?.matches(".card, .row") && target;
   const panel = detail ? detail.closest("main > section") :
     panels.includes(target) ? target : byId("gallery");
 
-  if (detail?.hidden) clearFilters();
+  if (detail?.hidden) {
+    if (panel.id === "gallery") clearFilters();
+    else worklistResetters.get(panel)?.();
+  }
   for (const section of panels) section.hidden = section !== panel;
   for (const link of all("nav a")) {
     if (link.hash === "#" + panel.id) link.setAttribute("aria-current", "page");
@@ -81,73 +221,6 @@ for (const link of all("#exercise-guide a")) {
 }
 navigate();
 
-// A completed row is valid only while its displayed instructions are unchanged.
-// Store text per ID so rebuilding with reordered rows preserves progress.
-function storage(callback) {
-  try {
-    return callback(localStorage);
-  } catch {
-    byId("storage-warning").hidden = false;
-  }
-}
-function wireProgress(panel) {
-  const boxes = all('input[type="checkbox"]', panel);
-  if (!boxes.length) return;
-  let visible = boxes;
-  const { gym, sample } = document.body.dataset;
-  const reset = panel.querySelector(".reset");
-  function update() {
-    const done = visible.filter(box => box.checked).length;
-    const progress = panel.querySelector("progress");
-    progress.max = visible.length;
-    progress.value = done;
-    panel.querySelector("output").textContent = done + " of " + visible.length + " complete";
-    reset.disabled = !done;
-  }
-  const filters = all(".entry-filters button", panel);
-  for (const button of filters) {
-    button.addEventListener("click", () => {
-      for (const tab of filters) tab.setAttribute("aria-pressed", String(tab === button));
-      const filter = button.dataset.filter;
-      for (const row of all(".row", panel)) {
-        row.hidden = filter !== "all" && row.dataset.filter !== filter;
-      }
-      for (const group of all(".entry-group", panel)) {
-        group.hidden = !group.querySelector(".row:not([hidden])");
-      }
-      visible = boxes.filter(box => !box.closest(".row").hidden);
-      byId("copy-text").hidden = true;
-      byId("copy-status").textContent = "";
-      update();
-    });
-  }
-  const key = box => JSON.stringify(["equipment", gym, sample, panel.id, box.dataset.id]);
-  for (const box of boxes) {
-    // Exercise evidence can change without affecting the entry instructions.
-    const body = box.closest(".row").querySelector(".row-body").cloneNode(true);
-    body.querySelector(".exercises")?.remove();
-    const signature = body.textContent.trim();
-    const previous = storage(db => db.getItem(key(box)));
-    box.checked = previous === signature;
-    if (previous && !box.checked) storage(db => db.removeItem(key(box)));
-    box.addEventListener("change", () => {
-      storage(db => box.checked ? db.setItem(key(box), signature) : db.removeItem(key(box)));
-      update();
-    });
-  }
-  reset.addEventListener("click", () => {
-    const scope = visible.length === boxes.length ? "this list" : "the visible entries";
-    if (!confirm("Reset progress for " + scope + "?")) return;
-    for (const box of visible) {
-      box.checked = false;
-      storage(db => db.removeItem(key(box)));
-    }
-    update();
-  });
-  update();
-}
-all(".worklist").forEach(wireProgress);
-
 for (const button of all(".print")) {
   button.addEventListener("click", () => window.print());
 }
@@ -155,7 +228,7 @@ byId("copy")?.addEventListener("click", async () => {
   const text = byId("copy-text");
   const status = byId("copy-status");
   const lines = [text.dataset.title];
-  for (const group of all(".entry-group:not([hidden])")) {
+  for (const group of all(".entry-group:not([hidden])", byId("checklist"))) {
     lines.push("", group.querySelector("h2").textContent);
     for (const row of all(".row:not([hidden])", group)) lines.push(row.dataset.copy);
   }
@@ -187,7 +260,9 @@ function selectItem(id) {
   byId("viewer-mapping").textContent = "MacroFactor · " + (names.join(", ") || "No confirmed match");
   viewCard.href = "#" + card.id;
   for (const button of all(".neighbor", content)) {
-    button.setAttribute("aria-pressed", String(button.dataset.id === id));
+    const active = button.dataset.id === id;
+    button.setAttribute("aria-pressed", String(active));
+    if (active) button.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   for (const shape of all(".hotspot", content)) {
     shape.classList.toggle("selected", shape.dataset.id === id);

@@ -79,6 +79,7 @@
   <script defer src="app.js"></script>
 </head>
 <body data-gym="{{ gym_id }}" data-sample="{{ 'yes' if sample else 'no' }}">
+  <a class="skip-link" href="#main">Skip to content</a>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="icons" aria-hidden="true">
     <defs>
       <g id="i-logo">
@@ -132,7 +133,7 @@
     </div>
   </header>
 
-  <main class="wrap">
+  <main id="main" class="wrap" tabindex="-1">
     <p id="storage-warning" class="notice" role="status" hidden>Storage is unavailable. Progress will last until you close or reload this page.</p>
     <section id="gallery" aria-labelledby="gallery-title">
       <div class="heading">
@@ -164,7 +165,7 @@
           </select>
           {{ icon('down') }}
         </label>
-        <label class="switch"><input id="verify-only" type="checkbox"> Verify only</label>
+        <label class="switch"><input id="verify-only" type="checkbox" role="switch"> Verify only</label>
       </div>
       <div class="empty" id="no-matches" hidden>
         <h2>No matching equipment</h2>
@@ -260,12 +261,16 @@
       {% if checklist %}
         {% set confirmed = checklist|selectattr('availability', 'eq', 'Confirmed')|list|length %}
         {% set review = checklist|length - confirmed %}
-        <div class="entry-filters" role="group" aria-label="Filter by availability">
-          <button type="button" data-filter="all" aria-pressed="true">All <span>{{ checklist|length }}</span></button>
-          <button type="button" data-filter="confirmed" aria-pressed="false" {% if not confirmed %}disabled{% endif %}>Confirmed <span>{{ confirmed }}</span></button>
-          <button type="button" data-filter="review" aria-pressed="false" {% if not review %}disabled{% endif %}>To review <span>{{ review }}</span></button>
+        <div class="worklist-bar">
+          <div class="entry-filters" role="group" aria-label="Filter by availability">
+            <button type="button" data-filter="all" aria-pressed="true">All <span>{{ checklist|length }}</span></button>
+            <button type="button" data-filter="confirmed" aria-pressed="false" {% if not confirmed %}disabled{% endif %}>Confirmed <span>{{ confirmed }}</span></button>
+            <button type="button" data-filter="review" aria-pressed="false" {% if not review %}disabled{% endif %}>To review <span>{{ review }}</span></button>
+          </div>
+          <label class="switch hide-done"><input class="hide-completed" type="checkbox" role="switch"> Hide completed</label>
         </div>
         <p class="hint">Confirmed equipment is visible in the photos. Some settings may still need a check.</p>
+        <p class="empty all-done" hidden>All visible entries are complete.</p>
       {% endif %}
       <textarea id="copy-text" hidden readonly aria-label="Checklist text" data-title="{{ gym }} · MacroFactor checklist"></textarea>
       <p role="status" id="copy-status"></p>
@@ -316,25 +321,44 @@
         <h1 id="verify-title" tabindex="-1"><span>{{ gym }}</span>Verify in person</h1>
         {% if tasks %}{{ controls(tasks|length) }}{% endif %}
       </div>
-      {% if tasks %}<p class="hint">Check off each task as you walk. Your progress stays separate from the inventory.</p>{% endif %}
-      {% for task in tasks %}
-        {% if loop.changed(task.priority) %}
-          <h2>{{ task.priority }} <span class="count">{{ tasks|selectattr('priority', 'eq', task.priority)|list|length }}</span></h2>
-        {% endif %}
-        <article class="row" id="task-{{ task.id }}" tabindex="-1">
-          <input id="done-{{ task.id }}" data-id="{{ task.id }}" type="checkbox" aria-describedby="question-{{ task.id }}">
-          <div class="row-body">
-            <label for="done-{{ task.id }}">{{ task.name }}</label>
-            <p id="question-{{ task.id }}">{{ task.text }}</p>
-            <a href="#item-{{ task.card_id }}">View equipment {{ icon('right') }}</a>
-          </div>
-          {% if task.crop %}
-            <button class="crop-open" type="button" data-id="{{ task.card_id }}" aria-haspopup="dialog"
-                    aria-label="Enlarge close-up of {{ task.name }}">
-              <img loading="lazy" src="{{ task.crop }}" alt="Close-up of {{ task.name }}">
-            </button>
+      {% if tasks %}
+        {% set priorities = tasks|map(attribute='priority')|unique|list %}
+        <div class="worklist-bar">
+          {% if priorities|length > 1 %}
+            <div class="entry-filters" role="group" aria-label="Filter by task type">
+              <button type="button" data-filter="all" aria-pressed="true">All <span>{{ tasks|length }}</span></button>
+              {% for priority in priorities %}
+                {% set pcount = tasks|selectattr('priority', 'eq', priority)|list|length %}
+                <button type="button" data-filter="{{ priority }}" aria-pressed="false">{{ priority }} <span>{{ pcount }}</span></button>
+              {% endfor %}
+            </div>
           {% endif %}
-        </article>
+          <label class="switch hide-done"><input class="hide-completed" type="checkbox" role="switch"> Hide completed</label>
+        </div>
+        <p class="hint">Check off each task as you walk. Your progress stays separate from the inventory.</p>
+        <p class="empty all-done" hidden>All visible tasks are complete.</p>
+      {% endif %}
+      {% for priority in tasks|map(attribute='priority')|unique %}
+        <section class="entry-group">
+          {% set group = tasks|selectattr('priority', 'eq', priority)|list %}
+          <h2>{{ priority }} <span class="count">{{ group|length }}</span></h2>
+          {% for task in group %}
+            <article class="row" id="task-{{ task.id }}" tabindex="-1" data-filter="{{ priority }}">
+              <input id="done-{{ task.id }}" data-id="{{ task.id }}" type="checkbox" aria-describedby="question-{{ task.id }}">
+              <div class="row-body">
+                <label for="done-{{ task.id }}">{{ task.name }}</label>
+                <p id="question-{{ task.id }}">{{ task.text }}</p>
+                <a href="#item-{{ task.card_id }}">View equipment {{ icon('right') }}</a>
+              </div>
+              {% if task.crop %}
+                <button class="crop-open" type="button" data-id="{{ task.card_id }}" aria-haspopup="dialog"
+                        aria-label="Enlarge close-up of {{ task.name }}">
+                  <img loading="lazy" src="{{ task.crop }}" alt="Close-up of {{ task.name }}">
+                </button>
+              {% endif %}
+            </article>
+          {% endfor %}
+        </section>
       {% else %}
         <p class="empty">No equipment needs an in-person check.</p>
       {% endfor %}
@@ -347,10 +371,19 @@
         <h2 id="viewer-title"></h2>
         <p id="viewer-mapping"></p>
       </div>
-      <button id="close-viewer" aria-label="Close photo" autofocus>{{ icon('close') }}</button>
+      <button id="close-viewer" type="button" aria-label="Close photo" autofocus>{{ icon('close') }}</button>
     </div>
     <div id="viewer-content"></div>
     <a id="view-card" href="#gallery">View equipment {{ icon('right') }}</a>
+  </dialog>
+
+  <dialog id="confirm-reset" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <h2 id="confirm-title">Reset progress</h2>
+    <p id="confirm-message"></p>
+    <div class="confirm-actions">
+      <button id="cancel-reset" type="button">Cancel</button>
+      <button id="accept-reset" type="button" class="danger">Reset</button>
+    </div>
   </dialog>
   {% for url, views in photos.items() %}
     <template data-photo="{{ url }}">
