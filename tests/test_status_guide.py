@@ -99,7 +99,11 @@ def test_service_limits_block_borrowing_configuration_even_from_better_matches(l
         (row,) = data["checklist"]
         assert row["availability"] == level.capitalize() and not row["unavailable"]
         assert [s["id"] for s in row["sources"]] == ["front", "rear"]
-        assert row["configuration"] == "Stack unknown" and not row["ready"]
+        view = row if level == "confirmed" else row["options"][0]
+        assert view["configuration"] == "Stack unknown" and not row["ready"]
+        assert "180 lb" not in view["plain_text"]
+        if level != "confirmed":
+            assert row["configuration"] == "Review match" and len(row["options"]) == 1
         assert "Rear · 1 seen · 1 marked unavailable" in row["plain_text"]
         assert "180 lb" not in row["plain_text"]
 
@@ -152,11 +156,83 @@ def test_verify_groups_use_question_kinds_even_after_duplicates():
         check_kinds={checks[0]: "configuration", checks[2]: "identity", checks[3]: "capability"},
     )
     data, report = render(item)
-    assert [task["text"] for task in data["tasks"]] == [checks[2], checks[3], checks[0]]
+    assert [task["text"] for task in data["tasks"]] == [checks[0], checks[2], checks[3]]
     assert [task["priority"] for task in data["tasks"]] == [
+        "Profile setup",
         "Identify equipment",
-        "Check capabilities",
-        "Configure equipment",
+        "Optional capabilities",
     ]
     for task in data["tasks"]:
         assert f"### {task['priority']}\n\n- [ ] Bike — {task['text']}" in report
+
+
+def test_deferred_and_actionable_settings_are_scoped_to_each_candidate():
+    def machine(key, level):
+        return equipment(
+            key,
+            category="Cable stations",
+            mappings=[{"catalog_id": "seated-cable-row", "level": level}],
+        )
+
+    front, rear = machine("front", "probable"), machine("rear", "possible")
+    unknown = equipment("unknown", category="Selectorized machines", mappings=[])
+    data, report = render(front, rear, unknown)
+    entry = next(row for row in data["checklist"] if row["id"] == "seated-cable-row")
+    assert entry["stage"] == "review" and "Edit Machine" not in entry["plain_text"]
+    settings = {t["card_id"]: t for t in data["tasks"] if t["kind"] == "configuration"}
+    assert all(t["deferred"] for t in settings.values())
+    assert not settings["unknown"]["requires"]
+    assert len(entry["options"]) == 2
+    for option in entry["options"]:
+        task = settings[option["source"]["id"]]
+        assert task["requires"] == [option["token"]]
+        assert option["checks"] == [task["id"]]
+    assert "Read the stack" not in report.split("### Deferred settings")[0]
+    assert report.split("### Deferred settings")[1].count("Read the stack") == 3
+
+    front = machine("front", "confirmed")
+    data, report = render(front, rear)
+    (entry,) = data["checklist"]
+    assert entry["stage"] == "setup" and not entry["options"]
+    (active,) = [t for t in data["tasks"] if t["kind"] == "configuration" and not t["deferred"]]
+    assert active["card_id"] == "front" and entry["checks"] == [active["id"]]
+    assert "### Profile setup\n\n- [ ] Front" in report
+
+
+def test_mixed_plate_match_keeps_the_confirmed_setting_actionable_once():
+    plates = equipment(
+        "plates",
+        category="Free weights",
+        mappings=[
+            {"catalog_id": "weight-plates"},
+            {"catalog_id": "bumper-plates", "level": "possible"},
+        ],
+    )
+    data, _ = render(plates)
+    candidate, confirmed = data["checklist"]
+    (task,) = [t for t in data["tasks"] if t["kind"] == "configuration"]
+    assert not task["deferred"] and confirmed["checks"] == [task["id"]]
+    assert candidate["stage"] == "review" and not candidate["lines"]
+    assert candidate["options"][0]["checks"] == confirmed["checks"]
+
+
+def test_confirmed_toggle_does_not_unlock_a_tentative_machine_on_the_same_item():
+    from gym_equipment.models import BASE_CHECK
+
+    item = equipment(
+        "station",
+        mappings=[{"catalog_id": "dip-bars"}, {"catalog_id": "45-leg-press", "level": "probable"}],
+        checks=[BASE_CHECK],
+        check_kinds={BASE_CHECK: "configuration"},
+    )
+    data, _ = render(item)
+    rows = {row["id"]: row for row in data["checklist"]}
+    assert rows["dip-bars"]["ready"] and not data["active"]
+    assert data["walk"][0]["requires"] == [rows["45-leg-press"]["options"][0]["token"]]
+
+
+def test_legacy_question_on_ready_item_remains_visible_without_blocking_setup():
+    item = equipment("rack", "power-rack", checks=["Is there a second pair of hooks?"])
+    data, _ = render(item)
+    assert data["checklist"][0]["ready"]
+    assert data["active"][0]["kind"] == "capability"

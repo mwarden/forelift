@@ -478,18 +478,19 @@ select { padding-right: 2.5rem; appearance: none; text-overflow: ellipsis; }
 
 .mapping {
   margin-top: var(--space-4);
-  border-left: 3px solid var(--border-accent);
+  border-left: 3px solid var(--border-control);
   padding-left: var(--space-3);
   line-height: 1.4;
 }
-.mapping:has(.badge) { border-left-color: var(--status-possible-fg); }
-.mapping:not(:has(.app-name)) { border-left-color: var(--border-control); }
-.mapping div + div { margin-top: var(--space-2); }
+.mapping[data-status="Confirmed"] { border-left-color: var(--border-accent); }
+.mapping[data-status="Probable"] { border-left-color: var(--status-probable-fg); }
+.mapping[data-status="Possible"] { border-left-color: var(--status-possible-fg); }
+.mapping + .mapping { margin-top: var(--space-2); }
 .caption { margin-bottom: var(--space-1); }
 .app-name { color: var(--brand-deep); font-weight: 600; }
 .app-category { color: var(--ink-secondary); font-size: var(--text-sm); }
 .app-category::before { content: " · "; }
-.mapping .badge { margin-left: var(--space-1); vertical-align: middle; }
+.app-category + .badge { margin-left: var(--space-1); vertical-align: middle; }
 
 .fact {
   margin-top: var(--space-3);
@@ -620,6 +621,21 @@ textarea { width: 100%; min-height: 9rem; padding: var(--space-3); font-size: va
 }
 .entry-filters [aria-pressed="true"] span { color: var(--brand-highlight); }
 
+.entry-view { margin-top: var(--space-1); }
+.entry-source, .entry-source > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.entry-source > div { flex: 1; flex-wrap: wrap; gap: var(--space-2); }
+.entry-source:has(.crop-open) { margin-top: var(--space-3); }
+.entry-source .hint { flex-basis: 100%; margin-top: 0; }
+.entry-source .crop-open { flex-shrink: 0; }
+.entry-source a { margin-top: 0; }
+.match-action { color: var(--brand-primary); }
+.entry-status strong { color: var(--brand-primary); }
+.row .setup-link { margin-top: var(--space-1); }
+
 .entry-status {
   display: inline-flex;
   align-items: baseline;
@@ -642,6 +658,13 @@ textarea { width: 100%; min-height: 9rem; padding: var(--space-3); font-size: va
 .weight { display: inline-block; white-space: nowrap; }
 .row a { margin-top: var(--space-2); min-height: 2.75rem; }
 .row input { width: 1.375rem; height: 1.375rem; flex-shrink: 0; margin-top: 0.15rem; }
+.row input::before {
+  content: "";
+  position: absolute;
+  width: 2.75rem;
+  height: 2.75rem;
+  transform: translate(-25%, -25%);
+}
 .row label {
   display: inline-block;
   margin-right: var(--space-1);
@@ -802,6 +825,8 @@ button.danger {
   .hide-done { margin-left: 0; }
   .entry-filters { gap: var(--space-1); width: 100%; }
   .entry-filters button { padding-inline: var(--space-2); gap: var(--space-1); flex: auto; }
+  .entry-source { flex-wrap: wrap; gap: var(--space-2); }
+  .entry-source > div { flex-basis: 9rem; }
   .entry-status { display: flex; margin-top: var(--space-1); }
   .row { gap: var(--space-3); padding: var(--space-4) var(--space-3); }
   .row-body p { font-size: 0.9375rem; }
@@ -832,7 +857,8 @@ button.danger {
   @page { margin: 14mm; }
   :root { font-size: 10pt; background: white; color: black; }
   header, .skip-link, .actions, .filters, .worklist-bar, .entry-filters, .progress, .sources, .row a, dialog,
-  #copy-status, #copy-text, #storage-warning, .corner, .backdrop, .all-done, .worklist > .hint {
+  #copy-status, #copy-text, #storage-warning, .corner, .backdrop, .all-done, .worklist > .hint,
+  .match-action {
     display: none !important;
   }
   .wrap, .worklist { max-width: none; width: 100%; }

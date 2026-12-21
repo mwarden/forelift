@@ -28,9 +28,15 @@ Confidence = Literal["clear", "probable", "uncertain"]
 CheckKind = Literal["identity", "capability", "configuration"]
 Level = Literal["confirmed", "probable", "possible"]
 LEVELS = get_args(Level)
-AVAILABILITY = {"clear": "confirmed", "probable": "probable", "uncertain": "possible"}
+AVAILABILITY: dict[Confidence, Level] = {
+    "clear": "confirmed",
+    "probable": "probable",
+    "uncertain": "possible",
+}
 MACHINES = {"Selectorized machines", "Plate-loaded machines", "Cable stations"}
 STACK_CHECK = "Read the stack start, end and increment or use Scan with AI in MacroFactor."
+BASE_CHECK = "Check the starting resistance before entering the base weight."
+INVENTORY_CHECK = "Check the available options for Edit Inventory."
 Positive = Annotated[float, Field(gt=0)]
 Text = Annotated[str, Field(min_length=1)]
 
@@ -295,6 +301,23 @@ class Item(Record):
     def default_checks(self, question: str = "") -> list[str]:
         return list(self.profile_checks(question))
 
+    def applies_to_editor(self, question: str, editor: str) -> bool:
+        """Keep generated settings with the right editor on multi-use equipment."""
+        if len(self.mappings) < 2:
+            return True
+        if question == STACK_CHECK:
+            return editor == "stack_ranges"
+        if question == BASE_CHECK:
+            return editor == "base_weight"
+        if question == INVENTORY_CHECK:
+            return editor == "inventory"
+        if question.startswith(("Read the available weights for ", "Verify the inferred sizes (")):
+            return editor in {"weights_only", "weights_with_quantity"}
+        # A custom setting on a combination station applies to adjustable entries.
+        return editor != "toggle" or all(
+            CATALOG[m.catalog_id]["editor"] == "toggle" for m in self.mappings
+        )
+
     def profile_checks(
         self, question: str = "", capability: str = "", configuration: str = ""
     ) -> dict[str, CheckKind]:
@@ -326,11 +349,9 @@ class Item(Record):
         ):
             checks[STACK_CHECK] = "configuration"
         if "base_weight" in editors:
-            checks["Check the starting resistance before entering the base weight."] = (
-                "configuration"
-            )
+            checks[BASE_CHECK] = "configuration"
         if "inventory" in editors:
-            checks["Check the available options for Edit Inventory."] = "configuration"
+            checks[INVENTORY_CHECK] = "configuration"
         if not self.weights and ({"weights_only", "weights_with_quantity"} & editors):
             checks[f"Read the available weights for {self.name}."] = "configuration"
         inferred = [f"{w.value:g} {w.unit}" for w in self.weights if w.source == "inferred"]
@@ -350,6 +371,10 @@ class Item(Record):
     def seen_in(self) -> list[str]:
         return sorted({s.photo for s in self.sightings} - {self.best_photo})
 
+    def match_level(self, mapping: Mapping) -> Level:
+        """A catalog match can be only as certain as the equipment identification."""
+        return max(mapping.level, AVAILABILITY[self.confidence], key=LEVELS.index)
+
     @computed_field
     @property
     def macrofactor_name(self) -> list[dict]:
@@ -357,6 +382,8 @@ class Item(Record):
             {
                 "name": CATALOG[m.catalog_id]["name"],
                 "category": CATALOG[m.catalog_id]["category"],
+                "level": m.level,
+                "effective_level": self.match_level(m),
                 "uncertain": m.uncertain,
             }
             for m in self.mappings

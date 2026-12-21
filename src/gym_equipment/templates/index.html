@@ -26,9 +26,73 @@
   </div>
 {% endmacro -%}
 
-{% macro availability(value) -%}
-  <span class="badge availability" data-status="{{ value }}">{{ value }}</span>
+{% macro availability(value, suffix='') -%}
+  <span class="badge availability" data-status="{{ value }}">{{ value }}{{ suffix }}</span>
 {%- endmacro %}
+
+{% macro closeup(id, name, crop) -%}
+  {% if crop %}
+    <button class="crop-open" type="button" data-id="{{ id }}" aria-haspopup="dialog"
+            aria-label="Enlarge close-up of {{ name }}">
+      <img loading="lazy" src="{{ crop }}" alt="Close-up of {{ name }}">
+    </button>
+  {% endif %}
+{%- endmacro %}
+
+{% macro entry_view(row, view) %}
+  {% set accepted = view.token is defined %}
+  <div class="entry-view" data-stage="{{ view.stage }}" data-copy="{{ view.plain_text }}"
+       data-token="{{ view.token|default('') }}" {% if accepted %}hidden{% endif %}>
+    <div class="entry-status" id="status-{{ row.id }}{{ '-' ~ view.token if accepted else '' }}">
+      {% if accepted %}
+        {{ availability(view.source.level, ' match') }}
+        <strong>Accepted here</strong>
+      {% else %}
+        {{ availability(row.availability) }}
+        {% if row.unavailable and row.availability == 'Unmatched' %}{{ availability('Unavailable') }}{% endif %}
+      {% endif %}
+      <span>{{ view.configuration }}</span>
+    </div>
+    {% if not accepted %}
+      {% if row.uncertain and row.basis and (not row.options or row.sources|length == 1) %}
+        <p class="hint">{{ row.basis }}</p>
+      {% endif %}
+      {% if row.alternatives %}
+        <p class="hint">Also possible &middot; {{ row.alternatives|map(attribute='name')|join(', ') }}</p>
+      {% endif %}
+    {% endif %}
+    {% for line in view.lines %}<p>{{ instruction(line) }}</p>{% endfor %}
+    {% for source in ([view.source] if accepted else row.sources) %}
+      <div class="entry-source">
+        {% if view.stage != 'ready' and (source.token is defined or (source.level|default('') == 'Confirmed' and not source.unavailable)) %}
+          {{ closeup(source.id, source.name, source.crop) }}
+        {% endif %}
+        <div>
+          <a href="#item-{{ source.id }}">{{ source.name }} {{ icon('right') }}</a>
+          {% if not accepted and row.sources|length > 1 %}
+            {% if source.unavailable %}
+              {{ availability('Unavailable') }}
+            {% elif source.level != 'Confirmed' %}
+              {{ availability(source.level, ' match') }}
+            {% endif %}
+          {% endif %}
+          {% if accepted %}
+            <button type="button" class="match-action" data-choose="">Undo acceptance</button>
+          {% elif source.token is defined %}
+            {% if row.sources|length > 1 %}
+              <p class="hint">{{ source.basis }}</p>
+            {% endif %}
+            <button type="button" class="match-action" data-choose="{{ source.token }}"
+                    aria-label="Accept match for {{ row.name }} from {{ source.name }}">Accept match</button>
+          {% endif %}
+        </div>
+      </div>
+    {% endfor %}
+    {% if view.checks is defined %}
+      <a href="#task-{{ view.checks[0] }}" class="setup-link">{{ icon('pin') }} Check settings {{ icon('right') }}</a>
+    {% endif %}
+  </div>
+{% endmacro %}
 
 {% macro exercises(entries, index=false) -%}
   {% if entries %}
@@ -127,7 +191,7 @@
         <a href="#gallery" aria-current="page">{{ icon('grid') }} Gallery</a>
         <a href="#checklist">{{ icon('list') }} Checklist</a>
         <a href="#verify">{{ icon('pin') }} Verify in person
-          {% if tasks %}<span class="count">{{ tasks|length }}</span>{% endif %}
+          {% if walk %}<span class="count" id="verify-count">{{ active|length }}</span>{% endif %}
         </a>
       </nav>
     </div>
@@ -212,37 +276,37 @@
                   </div>
                   {% if card.brand %}<p class="brand-note">{{ card.brand }}</p>{% endif %}
                   <p class="basis">
-                    {% if card.condition %}Identification · {% endif %}
-                    {{ availability(card.availability) }}
+                    Identification · {{ availability(card.availability) }}
                     {% if card.confidence != 'clear' %}{{ card.basis }}{% endif %}
                   </p>
                   {% if card.condition %}<p class="condition">{{ card.condition }}</p>{% endif %}
                   {{ exercises(card.movements) }}
-                  <div class="mapping">
-                    <span class="caption">MacroFactor</span>
-                    {% for mapping in card.mappings %}
-                      <div>
+                  {% for mapping in card.mappings or [none] %}
+                    {% set status = mapping.effective_level|capitalize if mapping else 'Unmatched' %}
+                    <div class="mapping" data-status="{{ status }}">
+                      {% if loop.first %}<span class="caption">MacroFactor</span>{% endif %}
+                      {% if mapping %}
                         <span class="app-name">{{ mapping.name }}</span>
                         <span class="app-category">{{ mapping.category }}</span>
-                        {% if mapping.uncertain %}<span class="badge">Uncertain match</span>{% endif %}
-                      </div>
-                    {% else %}
-                      <div>No confirmed match</div>
-                    {% endfor %}
-                    {% if card.alternatives %}
-                      <div class="alternatives">
-                        <span class="caption">Other possible matches</span>
-                        {% for option in card.alternatives %}
-                          <p><strong class="alternative-name">{{ option.name }}</strong> {{ option.basis }}</p>
-                        {% endfor %}
-                      </div>
-                    {% endif %}
-                  </div>
+                        {{ availability(status, ' match') }}
+                      {% else %}
+                        {{ availability(status) }}
+                      {% endif %}
+                      {% if card.alternatives %}
+                        <div class="alternatives">
+                          <span class="caption">Other possible matches</span>
+                          {% for option in card.alternatives %}
+                            <p><strong class="alternative-name">{{ option.name }}</strong> {{ option.basis }}</p>
+                          {% endfor %}
+                        </div>
+                      {% endif %}
+                    </div>
+                  {% endfor %}
                   {% for fact in card.facts %}<p class="fact">{{ fact }}</p>{% endfor %}
                   {% if card.verify %}
-                    {% set target = tasks|selectattr('card_id', 'eq', card.id)|first %}
-                    <a class="task-link" href="{{ '#task-' ~ target.id if target else '#verify' }}">
-                      {{ icon('pin') }} Verify in person {{ icon('right') }}
+                    {% set target = active|selectattr('card_id', 'eq', card.id)|first|default(none) %}
+                    <a class="task-link" href="{{ '#task-' ~ target.id if target else '#profile-' ~ card.entry_id }}">
+                      {{ icon('pin') }} {{ 'Verify in person' if target else 'Review entry' }} {{ icon('right') }}
                     </a>
                   {% endif %}
                 </div>
@@ -259,17 +323,19 @@
         {% if checklist %}{{ controls(checklist|length, copy=true) }}{% endif %}
       </div>
       {% if checklist %}
-        {% set confirmed = checklist|selectattr('availability', 'eq', 'Confirmed')|list|length %}
-        {% set review = checklist|length - confirmed %}
         <div class="worklist-bar">
           <div class="entry-filters" role="group" aria-label="Filter by availability">
-            <button type="button" data-filter="all" aria-pressed="true">All <span>{{ checklist|length }}</span></button>
-            <button type="button" data-filter="confirmed" aria-pressed="false" {% if not confirmed %}disabled{% endif %}>Confirmed <span>{{ confirmed }}</span></button>
-            <button type="button" data-filter="review" aria-pressed="false" {% if not review %}disabled{% endif %}>To review <span>{{ review }}</span></button>
+            {% for key, label in [('ready', 'Ready'), ('setup', 'Needs setup'), ('review', 'To review'), ('confirmed', 'Confirmed'), ('all', 'All')] %}
+              <button type="button" data-filter="{{ key }}" aria-pressed="false">{{ label }} <span></span></button>
+            {% endfor %}
           </div>
           <label class="switch hide-done"><input class="hide-completed" type="checkbox" role="switch"> Hide completed</label>
         </div>
-        <p class="hint">Confirmed equipment is visible in the photos. Some settings may still need a check.</p>
+        <p class="hint" data-for="ready">Enter these in your MacroFactor gym profile. Check off each entry as you go.</p>
+        <p class="hint" data-for="setup" hidden>Verify missing settings before entering these items. Open a close-up or follow the link to the walk-through.</p>
+        <p class="hint" data-for="review" hidden>Accept a match only after checking the equipment. Checking off a review leaves the match undecided.</p>
+        <p class="hint" data-for="confirmed" hidden>These matches have clear photo evidence. Some still need settings.</p>
+        <p class="hint" data-for="all" hidden>All entries in MacroFactor order. Accepted matches apply only in this browser.</p>
         <p class="empty all-done" hidden>All visible entries are complete.</p>
       {% endif %}
       <textarea id="copy-text" hidden readonly aria-label="Checklist text" data-title="{{ gym }} · MacroFactor checklist"></textarea>
@@ -278,34 +344,18 @@
         <section class="entry-group">
           <h2>{{ category }}</h2>
           {% for row in checklist|selectattr('category', 'eq', category) %}
-            <article class="row" data-copy="{{ row.plain_text }}"
-                     data-filter="{{ 'confirmed' if row.availability == 'Confirmed' else 'review' }}">
+            <article class="row" id="profile-{{ row.id }}" tabindex="-1" data-filter="{{ row.stage }}"
+                     data-confirmed="{{ 'yes' if row.availability == 'Confirmed' else 'no' }}">
               <input id="entry-{{ row.id }}" data-id="{{ row.id }}" type="checkbox"
                      aria-describedby="status-{{ row.id }}{% if row.warnings %} warning-{{ row.id }}{% endif %}">
               <div class="row-body">
                 <label for="entry-{{ row.id }}">{{ row.name }}</label>
-                <div class="entry-status" id="status-{{ row.id }}">
-                  {{ availability(row.availability) }}
-                  {% if row.unavailable and row.availability == 'Unmatched' %}
-                    {{ availability('Unavailable') }}
-                  {% endif %}
-                  <span>{{ row.configuration }}</span>
-                </div>
                 {% if row.warnings %}
                   <div id="warning-{{ row.id }}">
                     {% for warning in row.warnings %}<p class="condition">{{ warning }}</p>{% endfor %}
                   </div>
                 {% endif %}
-                {% if row.uncertain and row.basis %}<p class="hint">{{ row.basis }}</p>{% endif %}
-                {% if row.alternatives %}
-                  <p class="hint">Also possible &middot; {{ row.alternatives|map(attribute='name')|join(', ') }}</p>
-                {% endif %}
-                {% for line in row.lines %}<p>{{ instruction(line) }}</p>{% endfor %}
-                <div class="sources">
-                  {% for source in row.sources %}
-                    <a href="#item-{{ source.id }}">{{ source.name }} {{ icon('right') }}</a>
-                  {% endfor %}
-                </div>
+                {% for view in [row] + row.options %}{{ entry_view(row, view) }}{% endfor %}
                 {{ exercises(row.movements) }}
               </div>
             </article>
@@ -319,49 +369,53 @@
     <section id="verify" class="worklist" aria-labelledby="verify-title" hidden>
       <div class="heading">
         <h1 id="verify-title" tabindex="-1"><span>{{ gym }}</span>Verify in person</h1>
-        {% if tasks %}{{ controls(tasks|length) }}{% endif %}
+        {% if walk %}{{ controls(active|length or 1) }}{% endif %}
       </div>
-      {% if tasks %}
-        {% set priorities = tasks|map(attribute='priority')|unique|list %}
+      {% if walk %}
         <div class="worklist-bar">
-          {% if priorities|length > 1 %}
-            <div class="entry-filters" role="group" aria-label="Filter by task type">
-              <button type="button" data-filter="all" aria-pressed="true">All <span>{{ tasks|length }}</span></button>
-              {% for priority in priorities %}
-                {% set pcount = tasks|selectattr('priority', 'eq', priority)|list|length %}
-                <button type="button" data-filter="{{ priority }}" aria-pressed="false">{{ priority }} <span>{{ pcount }}</span></button>
-              {% endfor %}
-            </div>
-          {% endif %}
+          <div class="entry-filters" role="group" aria-label="Filter by task type">
+            {% for key, label in [('configuration', 'Profile setup'), ('identity', 'Identify equipment'), ('capability', 'Optional'), ('all', 'All')] %}
+              <button type="button" data-filter="{{ key }}" aria-pressed="false">{{ label }} <span></span></button>
+            {% endfor %}
+          </div>
           <label class="switch hide-done"><input class="hide-completed" type="checkbox" role="switch"> Hide completed</label>
         </div>
-        <p class="hint">Check off each task as you walk. Your progress stays separate from the inventory.</p>
+        <p class="hint" data-for="configuration">Check these settings for confirmed equipment and matches you accepted.</p>
+        <p class="hint" data-for="identity" hidden>Compare the equipment with its photo. Accept a match in the checklist to unlock its settings.</p>
+        <p class="hint" data-for="capability" hidden>These extra features do not affect profile setup.</p>
+        <p class="hint" data-for="all" hidden>Settings for unidentified equipment stay deferred until a match is accepted.</p>
         <p class="empty all-done" hidden>All visible tasks are complete.</p>
       {% endif %}
-      {% for priority in tasks|map(attribute='priority')|unique %}
-        <section class="entry-group">
-          {% set group = tasks|selectattr('priority', 'eq', priority)|list %}
-          <h2>{{ priority }} <span class="count">{{ group|length }}</span></h2>
-          {% for task in group %}
-            <article class="row" id="task-{{ task.id }}" tabindex="-1" data-filter="{{ priority }}">
-              <input id="done-{{ task.id }}" data-id="{{ task.id }}" type="checkbox" aria-describedby="question-{{ task.id }}">
-              <div class="row-body">
-                <label for="done-{{ task.id }}">{{ task.name }}</label>
-                <p id="question-{{ task.id }}">{{ task.text }}</p>
-                <a href="#item-{{ task.card_id }}">View equipment {{ icon('right') }}</a>
-              </div>
-              {% if task.crop %}
-                <button class="crop-open" type="button" data-id="{{ task.card_id }}" aria-haspopup="dialog"
-                        aria-label="Enlarge close-up of {{ task.name }}">
-                  <img loading="lazy" src="{{ task.crop }}" alt="Close-up of {{ task.name }}">
-                </button>
-              {% endif %}
-            </article>
-          {% endfor %}
-        </section>
-      {% else %}
-        <p class="empty">No equipment needs an in-person check.</p>
+      {% for kind, priority in task_labels.items() %}
+        {% set group = walk|selectattr('kind', 'eq', kind)|list %}
+        {% if group %}
+          <section class="entry-group">
+            <h2>{{ priority }} <span class="count">{{ group|length }}</span></h2>
+            {% for task in group %}
+              <article class="row" id="task-{{ task.id }}" tabindex="-1" data-filter="{{ kind }}"
+                       {% if task.deferred %}data-requires="{{ task.requires|join(' ') }}" hidden{% endif %}>
+                <input id="done-{{ task.id }}" data-id="{{ task.id }}" type="checkbox" aria-describedby="question-{{ task.id }}">
+                <div class="row-body">
+                  <label for="done-{{ task.id }}">{{ task.name }}</label>
+                  <p id="question-{{ task.id }}">{{ task.text }}</p>
+                  <div class="sources">
+                    <a href="#item-{{ task.card_id }}">View equipment {{ icon('right') }}</a>
+                    {% for entry in task.entries %}
+                      <a class="profile-link" href="#profile-{{ entry.id }}"
+                         {% if entry.token %}data-match="{{ entry.token }}" hidden{% endif %}>Set up {{ entry.name }} {{ icon('right') }}</a>
+                    {% endfor %}
+                    {% for entry in task.candidates %}
+                      <a href="#profile-{{ entry.id }}">Review {{ entry.name }} {{ icon('right') }}</a>
+                    {% endfor %}
+                  </div>
+                </div>
+                {{ closeup(task.card_id, task.name, task.crop) }}
+              </article>
+            {% endfor %}
+          </section>
+        {% endif %}
       {% endfor %}
+      <p class="empty no-tasks" {% if active %}hidden{% endif %}>No active checks.{% if tasks %} Review the <a href="#checklist">checklist</a> for unresolved matches.{% endif %}</p>
     </section>
   </main>
 

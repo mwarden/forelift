@@ -70,7 +70,8 @@ def test_clear_exercise_does_not_confirm_a_catalog_match_or_add_an_entry():
     (card,) = data["cards"]
     (row,) = data["checklist"]
     assert card["availability"] == row["availability"] == "Possible"
-    assert row["uncertain"] and row["configuration"] == "Stack unknown"
+    assert row["uncertain"] and row["configuration"] == "Review match"
+    assert row["options"][0]["configuration"] == "Stack unknown"
     assert len(row["alternatives"]) == 1
     assert [t["text"] for t in data["tasks"]] == item.checks
     assert card["movements"] == [

@@ -18,9 +18,9 @@ from .models import (
 )
 
 TASK_LABELS = {
+    "configuration": "Profile setup",
     "identity": "Identify equipment",
-    "capability": "Check capabilities",
-    "configuration": "Configure equipment",
+    "capability": "Optional capabilities",
 }
 _CONNECTORS = {"a", "an", "and", "by", "for", "in", "of", "on", "or", "the", "to", "with"}
 _PROPER_WORDS = {"bosu", "bulgarian", "coaster", "nordic", "pilates", "roman", "smith", "swiss"}
@@ -199,13 +199,8 @@ def instructions(item: Item, entry: dict, units: str) -> list[str]:
     return ["Edit Weights · " + (", ".join(dict.fromkeys(values)) or "Check sizes in person.")]
 
 
-def _availability(item: Item, mapping: Mapping) -> str:
-    # A highly specific match for a tentative object still needs confirmation.
-    return max(mapping.level, AVAILABILITY[item.confidence], key=LEVELS.index)
-
-
 def _priority(item: Item) -> int:
-    return min((LEVELS.index(_availability(item, m)) for m in item.mappings), default=len(LEVELS))
+    return min((LEVELS.index(item.match_level(m)) for m in item.mappings), default=len(LEVELS))
 
 
 def _alternatives(items: list[Item]) -> list[dict]:
@@ -312,7 +307,11 @@ def _setup(
         return "Multiple configurations", False, lines
     # A specific setup question can still be outstanding even with recorded
     # values. Legacy checks without an explicit kind may concern other details.
-    if ready and any("configuration" in item.check_kinds.values() for item in sources):
+    if ready and any(
+        kind == "configuration" and item.applies_to_editor(question, entry["editor"])
+        for item in sources
+        for question, kind in item.check_kinds.items()
+    ):
         configuration, ready = "Check configuration", False
         if entry["editor"] == "toggle":
             lines = ["Confirm the settings on a working unit before enabling."]
@@ -323,7 +322,7 @@ def _setup(
 
 def _match_rank(pair: tuple[Item, Mapping]) -> tuple[bool, int]:
     item, mapping = pair
-    return item.unavailable, LEVELS.index(_availability(item, mapping))
+    return item.unavailable, LEVELS.index(item.match_level(mapping))
 
 
 def checklist(items: list[Item], units: str, *, names: dict[str, str] | None = None):
@@ -336,7 +335,7 @@ def checklist(items: list[Item], units: str, *, names: dict[str, str] | None = N
         if key not in by_id:
             continue
         matches = sorted(by_id[key], key=_match_rank)
-        level = _availability(*matches[0])
+        level = matches[0][0].match_level(matches[0][1])
         # Keep every link and warning, but never borrow settings from a weaker
         # match or an out-of-service unit.
         linked = [item for item, _ in matches]
@@ -357,7 +356,16 @@ def checklist(items: list[Item], units: str, *, names: dict[str, str] | None = N
             "alternatives": _alternatives(sources) if uncertain else [],
             "movements": movements(linked, names=labels) if uncertain else [],
             "lines": lines,
-            "sources": [{"id": i.id, "name": labels[i.id]} for i in linked],
+            "sources": [
+                {
+                    "id": i.id,
+                    "name": labels[i.id],
+                    "level": i.match_level(m).capitalize(),
+                    "basis": m.basis or i.basis,
+                    "unavailable": i.unavailable,
+                }
+                for i, m in matches
+            ],
         }
     for item in items:
         if not item.mappings and item.category != "Accessories and other":
@@ -384,7 +392,7 @@ def _movement_text(movement: dict) -> str:
 
 
 def _plain_text(row: dict) -> str:
-    warning = " (uncertain match)" if row["uncertain"] else ""
+    warning = f" ({row['availability']})" if row["availability"] != "Confirmed" else ""
     lines = [f"[ ] {row['name']}{warning}"]
     lines.extend("    " + line for line in row["warnings"])
     lines.extend("    " + line for line in row["lines"])
@@ -396,6 +404,80 @@ def _plain_text(row: dict) -> str:
     for movement in row["movements"]:
         lines.append("    Exercise · " + _movement_text(movement))
     return "\n".join(lines)
+
+
+def _accepted_view(item: Item, source: dict, row: dict, units: str, names: dict[str, str]) -> dict:
+    config, ready, lines = _setup([item], row, units, False, names)
+    # A rebuild may reuse a slug for a different machine. Tie acceptance
+    # to the original photo evidence and identification, independent of exercises.
+    evidence = item.model_dump_json(
+        include={
+            "id",
+            "name",
+            "confidence",
+            "basis",
+            "mappings",
+            "alternatives",
+            "sightings",
+            "condition",
+            "quantity",
+        },
+        exclude_computed_fields=True,
+    )
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "editor": row["editor"],
+        "token": digest(row["id"] + evidence),
+        "source": source,
+        "configuration": config,
+        "stage": "ready" if ready else "setup",
+        "lines": lines,
+        "plain_text": _plain_text(
+            row
+            | {
+                "availability": f"Accepted here · {source['level']} match",
+                "configuration": config,
+                "basis": source["name"],
+                "alternatives": [],
+                "lines": lines,
+            }
+        ),
+    }
+
+
+def _profile_views(rows: list[dict], items: list[Item], names: dict[str, str], units: str):
+    """Prepare the initial checklist and the settings for each selectable source.
+
+    Acceptance is a local decision about one machine and one catalog entry.
+    Do not carry over another candidate's stack, even if it ranked higher.
+    """
+    by_id = {i.id: i for i in items}
+    setup = defaultdict(list)
+    candidates = defaultdict(list)
+    for row in rows:
+        confirmed = row["availability"] == "Confirmed"
+        row["stage"] = "ready" if row["ready"] else "setup" if confirmed else "review"
+        row["options"] = []
+        for source in row["sources"]:
+            item = by_id[source["id"]]
+            if item.unavailable or row["availability"] == "Unmatched":
+                continue
+            if confirmed:
+                if source["level"] == "Confirmed":
+                    setup[item.id].append(row)
+                continue
+            option = _accepted_view(item, source, row, units, names)
+            source["token"] = option["token"]
+            row["options"].append(option)
+            candidates[item.id].append(row)
+            if option["stage"] == "setup":
+                setup[item.id].append(option)
+        if row["options"]:
+            row["configuration"] = "Review match"
+            row["lines"] = []
+        row["plain_text"] = _plain_text(row)
+    return setup, candidates
 
 
 def guide(
@@ -414,6 +496,9 @@ def guide(
         ),
     )
     names = display_names(items)
+    rows = list(checklist(items, units, names=names))
+    setup, candidates = _profile_views(rows, items, names, units)
+    entry_by_source = {source["id"]: row["id"] for row in rows for source in row["sources"]}
     for item in items:
         verify = item.checks
         name = names[item.id]
@@ -433,6 +518,7 @@ def guide(
             "facts": facts(item, units),
             "mappings": item.macrofactor_name,
             "verify": verify,
+            "entry_id": entry_by_source.get(item.id),
             "photo": None,
             "crop": None,
             "polygon": "",
@@ -443,23 +529,57 @@ def guide(
             if task in verify[:n]:
                 continue
             kind = item.check_kind(n)
+            task_id = item.id + "-" + digest(task)
+            settings = (
+                [view for view in setup[item.id] if item.applies_to_editor(task, view["editor"])]
+                if kind == "configuration"
+                else []
+            )
+            # Older guides didn't distinguish optional details from settings.
+            # A free-form question on a ready entry still belongs in the walk.
+            if settings and all(v["stage"] == "ready" for v in settings):
+                kind = "capability"
+                settings = []
+            settings = [view for view in settings if view["stage"] == "setup"]
+            for view in settings:
+                view.setdefault("checks", []).append(task_id)
+            # No setup question is actionable without an eligible match.
+            # Retain all of them in the private report for later corrections.
+            deferred = kind == "configuration" and all("token" in v for v in settings)
             tasks[kind].append(
                 {
-                    "id": item.id + "-" + digest(task),
+                    "id": task_id,
                     "name": name,
                     "card_id": item.id,
                     "crop": card["crop"],
                     "text": task,
+                    "kind": kind,
                     "priority": TASK_LABELS[kind],
+                    "deferred": deferred,
+                    "requires": [v["token"] for v in settings if "token" in v] if deferred else [],
+                    "entries": [
+                        {"id": v["id"], "name": v["name"], "token": v.get("token")}
+                        for v in settings
+                    ],
+                    "candidates": [{"id": r["id"], "name": r["name"]} for r in candidates[item.id]]
+                    if kind == "identity"
+                    else [],
                 }
             )
-    rows = list(checklist(items, units, names=names))
+        if (
+            verify
+            and not card["entry_id"]
+            and not any(item.check_kind(n) != "configuration" for n in range(len(verify)))
+        ):
+            card["verify"] = []
     for row in rows:
-        row["plain_text"] = _plain_text(row)
+        for source in row["sources"]:
+            source["crop"] = media.get(source["id"], {}).get("crop")
     labeled_photos = {
         url: [{**view, "name": names.get(view["id"], view["name"])} for view in views]
         for url, views in photos.items()
     }
+    questions = [task for group in tasks.values() for task in group]
     return {
         "gym": gym,
         "gym_id": digest(f"{sample}:{gym}"),
@@ -468,7 +588,10 @@ def guide(
         "categories": list(dict.fromkeys(i.category for i in items)),
         "cards": cards,
         "movements": movements(items, names=names),
-        "tasks": [task for group in tasks.values() for task in group],
+        "tasks": questions,
+        "walk": [t for t in questions if not t["deferred"] or t["requires"]],
+        "active": [t for t in questions if not t["deferred"]],
+        "task_labels": TASK_LABELS,
         "photos": labeled_photos,
         "checklist": rows,
     }
@@ -480,7 +603,8 @@ def summary(data: dict, inventory: Inventory) -> str:
         "",
         (
             f"{len(inventory.photos)} input photos · {len(data['cards'])} inventory items · "
-            f"{len(data['tasks'])} checks"
+            f"{len(data['active'])} active checks · "
+            f"{len(data['tasks']) - len(data['active'])} deferred settings"
         ),
         "",
         "## Items by category",
@@ -492,6 +616,41 @@ def summary(data: dict, inventory: Inventory) -> str:
     warnings = [f"- {c['name']} — {c['condition']}" for c in data["cards"] if c["condition"]]
     if warnings:
         lines += ["", "## Equipment condition", "", *warnings]
+    lines += ["", "## Before your visit", ""]
+    for stage, heading in (("ready", "Ready for profile entry"), ("setup", "Needs setup")):
+        rows = [r for r in data["checklist"] if r["stage"] == stage]
+        if rows:
+            lines += [f"### {heading} ({len(rows)})", ""]
+            for row in rows:
+                detail = " / ".join(row["lines"]) if stage == "ready" else row["configuration"]
+                lines.append(f"- {row['name']} — {detail}")
+            lines.append("")
+    for status in ("Probable", "Possible", "Unmatched", "Unavailable"):
+        rows = [r for r in data["checklist"] if r["availability"] == status]
+        if rows:
+            lines += [f"### {status} ({len(rows)})", ""]
+            for row in rows:
+                alternatives = ", ".join(a["name"] for a in row["alternatives"])
+                note = f" · Alternatives include {alternatives}" if alternatives else ""
+                lines.append(f"- {row['name']} — {row['configuration']}{note}")
+            lines.append("")
+    lines += ["## Verify in person", ""]
+    active = data["active"]
+    for priority, tasks in groupby(active, key=lambda task: task["priority"]):
+        lines += [f"### {priority}", ""]
+        lines += [f"- [ ] {t['name']} — {t['text']}" for t in tasks]
+        lines.append("")
+    if not active:
+        lines.append("No outstanding tasks.")
+    deferred = [t for t in data["tasks"] if t["deferred"]]
+    if deferred:
+        lines += [
+            "### Deferred settings",
+            "",
+            "Check these only after you identify the equipment and confirm it is available.",
+            "",
+        ]
+        lines += [f"- {t['name']} — {t['text']}" for t in deferred]
     if data["movements"]:
         lines += ["", "## Exercise availability", ""]
         for movement in data["movements"]:
@@ -503,22 +662,6 @@ def summary(data: dict, inventory: Inventory) -> str:
                     label += f" ({source['availability']})"
                 equipment.append(label)
             lines.append("  - Equipment · " + ", ".join(equipment))
-    lines += ["", "## Before your visit", ""]
-    for status in ("Confirmed", "Probable", "Possible", "Unmatched", "Unavailable"):
-        rows = [row for row in data["checklist"] if row["availability"] == status]
-        if rows:
-            lines += [f"### {status} ({len(rows)})", ""]
-            for row in rows:
-                alternatives = ", ".join(a["name"] for a in row["alternatives"])
-                note = f" · Alternatives include {alternatives}" if alternatives else ""
-                lines.append(f"- {row['name']} — {row['configuration']}{note}")
-            lines.append("")
-    lines += ["## Verify in person", ""]
-    for priority, tasks in groupby(data["tasks"], key=lambda task: task["priority"]):
-        lines += [f"### {priority}", ""]
-        lines += [f"- [ ] {t['name']} — {t['text']}" for t in tasks]
-    if not data["tasks"]:
-        lines.append("No outstanding tasks.")
     lines += ["", "## Uncertainties", ""]
     issues = []
     for card in data["cards"]:
@@ -533,9 +676,10 @@ def summary(data: dict, inventory: Inventory) -> str:
         if not item.mappings:
             issues.append(f"- {label} — No established MacroFactor match.")
         for match in item.mappings:
-            if match.uncertain:
+            if item.match_level(match) != "confirmed":
                 issues.append(
-                    f"- {label} → {CATALOG[match.catalog_id]['name']} — "
+                    f"- {label} → {CATALOG[match.catalog_id]['name']} "
+                    f"({item.match_level(match).capitalize()} match) — "
                     + (match.basis or item.basis)
                 )
         for w in item.weights:

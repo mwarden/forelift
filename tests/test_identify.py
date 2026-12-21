@@ -989,7 +989,7 @@ def test_new_exercise_resolves_generic_question_without_a_catalog_match(survey):
     (item,) = result.items
     assert len(item.checks) == 1 and item.checks[0].startswith("Read the stack")
     (task,) = guide(result, "Gym", "lb", False, {}, {})["tasks"]
-    assert task["priority"] == "Configure equipment"
+    assert task["kind"] == "configuration" and task["deferred"] and not task["requires"]
 
 
 def reviewed_match(key, catalog_id, level="confirmed"):

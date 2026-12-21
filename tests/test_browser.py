@@ -124,18 +124,21 @@ def test_progress_and_copy(sample):
     task.check()
     page.get_by_role("navigation").get_by_text("Checklist").click()
     checklist = page.locator("#checklist")
+    expect(checklist.locator("output")).to_have_text("0 of 4 complete")
+    checklist.get_by_role("button", name="All 6").click()
     dumbbells = checklist.get_by_role("checkbox", name="Dumbbells")
     expect(dumbbells).not_to_be_checked()
     dumbbells.check()
     page.reload()
+    checklist.get_by_role("button", name="All 6").click()
     expect(dumbbells).to_be_checked()
     expect(checklist.locator("output")).to_have_text("1 of 6 complete")
 
     page.get_by_role("button", name="Copy as text").click()
     expect(page.locator("#copy-status")).to_have_text("Checklist copied.")
     text = page.evaluate("navigator.clipboard.readText()")
-    assert "[ ] Pin-Loaded Cable Lat Pulldown (uncertain match)" in text
-    assert "Range Start 10 lb · Range End 170 lb · Increment 10 lb" in text
+    assert "[ ] Pin-Loaded Cable Lat Pulldown (Possible)" in text
+    assert "Range Start" not in text
     line = text.split("[ ] Dumbbells\n")[1].splitlines()[0].strip()
     assert "20 lb (Set Qty 2)" in line and "25 lb" not in line
     expect(checklist.get_by_text(line, exact=True)).to_be_visible()
@@ -148,6 +151,7 @@ def test_progress_and_copy(sample):
     page.get_by_role("button", name="Reset").click()
     confirm.get_by_role("button", name="Reset").click()
     page.reload()
+    checklist.get_by_role("button", name="All 6").click()
     expect(checklist.locator("output")).to_have_text("0 of 6 complete")
     page.get_by_role("navigation").get_by_text("Verify in person").click()
     expect(task).to_be_checked()
@@ -161,12 +165,14 @@ def test_availability_filter_export_and_progress(sample):
     checklist = page.locator("#checklist")
     filters = checklist.get_by_role("group", name="Filter by availability")
     checkboxes = checklist.get_by_role("checkbox")
+    expect(filters.get_by_role("button", name="Ready 4", pressed=True)).to_be_visible()
+    filters.get_by_role("button", name="Needs setup 1").click()
     dumbbells = checklist.get_by_role("checkbox", name="Dumbbells")
     expect(dumbbells).to_have_accessible_description("Confirmed Sizes to verify")
     dumbbells.check()
     filters.get_by_role("button", name="To review 1").click()
     expect(checkboxes).to_have_count(1)
-    expect(checkboxes).to_have_accessible_description("Possible Stack recorded")
+    expect(checkboxes).to_have_accessible_description("Possible Review match")
     expect(checklist.locator("output")).to_have_text("0 of 1 complete")
     checkboxes.first.check()
     filters.get_by_role("button", name="Confirmed 5").click()
@@ -188,9 +194,9 @@ def test_availability_filter_export_and_progress(sample):
     expect(dumbbells).not_to_be_checked()
     expect(checklist.get_by_role("checkbox", name="Pin-Loaded Cable Lat Pulldown")).to_be_checked()
     page.locator('nav a[href="#verify"]').click()
-    expect(page.locator("#verify h2")).to_have_text(
-        ["Identify equipment 1", "Configure equipment 1"]
-    )
+    expect(page.locator("#verify h2:visible")).to_have_text(["Profile setup 1"])
+    page.get_by_role("button", name="All 2").click()
+    expect(page.locator("#verify h2")).to_have_text(["Profile setup 1", "Identify equipment 1"])
 
 
 def test_alternative_match_is_searchable_without_adding_an_entry(site, tmp_path, monkeypatch):
@@ -209,6 +215,7 @@ def test_alternative_match_is_searchable_without_adding_an_entry(site, tmp_path,
     expect(site.locator(".alternatives")).to_contain_text("The low pulley is partly hidden.")
     site.locator('nav a[href="#checklist"]').click()
     checklist = site.locator("#checklist")
+    checklist.get_by_role("button", name="All 6").click()
     expect(checklist.get_by_role("checkbox")).to_have_count(6)
     expect(checklist.get_by_text("Also possible · Seated Cable Row")).to_be_visible()
 
@@ -244,8 +251,10 @@ def test_condition_notices_filters_copy_and_capability_progress(site, tmp_path, 
     expect(site.locator("#item-flat-bench").get_by_text("Unavailable", exact=True)).to_be_visible()
     assert site.evaluate("document.documentElement.scrollWidth <= innerWidth")
     rack.get_by_role("link", name="Verify in person").click()
+    expect(site.locator("#verify h2:visible")).to_have_text(["Optional capabilities 1"])
+    site.get_by_role("button", name="All 3").click()
     expect(site.locator("#verify h2")).to_have_text(
-        ["Identify equipment 1", "Check capabilities 1", "Configure equipment 1"]
+        ["Profile setup 1", "Identify equipment 1", "Optional capabilities 1"]
     )
     task = site.get_by_role("checkbox", name="Squat rack")
     expect(task).to_have_accessible_description(question)
@@ -338,7 +347,11 @@ def test_exercise_guide_and_search_are_independent_of_catalog_matches(exercise_s
     card = site.locator("#item-lat-pulldown")
     expect(card).to_be_focused()
     expect(card.locator(".exercises")).to_contain_text("Vertical pull Confirmed")
-    expect(card.locator(".mapping")).to_contain_text("Uncertain match")
+    expect(card.locator(".basis")).to_contain_text("Identification · Probable")
+    expect(card.locator(".mapping .badge")).to_have_text("Possible match")
+    card.locator(".photo-open").click()
+    expect(site.locator("#viewer-mapping .badge")).to_have_text("Possible match")
+    site.keyboard.press("Escape")
     # The same fragment must still reveal the card after another filter change.
     site.get_by_label("Category").select_option("Free weights")
     source.press("Enter")
@@ -350,9 +363,10 @@ def test_exercise_evidence_does_not_change_checklist_progress(exercise_site, tmp
     site = exercise_site
     site.locator('nav a[href="#checklist"]').click()
     checklist = site.locator("#checklist")
+    checklist.get_by_role("button", name="All 6").click()
     expect(checklist.get_by_role("checkbox")).to_have_count(6)
     lat = checklist.get_by_role("checkbox", name="Pin-Loaded Cable Lat Pulldown")
-    expect(lat).to_have_accessible_description("Possible Stack recorded")
+    expect(lat).to_have_accessible_description("Possible Review match")
     expect(checklist.locator(".exercises")).to_contain_text("Vertical pull Confirmed")
     checklist.get_by_role("button", name="Copy as text").click()
     expect(site.locator("#copy-status")).to_have_text("Checklist copied.")
@@ -364,6 +378,7 @@ def test_exercise_evidence_does_not_change_checklist_progress(exercise_site, tmp
     (tmp_path / "equipment.json").write_text(json.dumps(inventory_without_exercises()))
     build(tmp_path)
     site.goto("/index.html#checklist")
+    checklist.get_by_role("button", name="To review 1").click()
     expect(lat).to_be_checked()
     expect(site.locator("#exercise-guide")).to_have_count(0)
 
@@ -396,6 +411,8 @@ def test_rebuild_resets_only_changed_instructions(site, tmp_path, monkeypatch):
     monkeypatch.setenv("GYM_NAME", "Example")
     build(tmp_path)
     site.goto("/#checklist")
+    site.get_by_role("button", name="To review 1").click()
+    site.get_by_role("button", name="Accept match").click()
     rack = site.get_by_role("checkbox", name="Power Rack")
     lat = site.get_by_role("checkbox", name="Pin-Loaded Cable Lat Pulldown")
     rack.check()
@@ -436,5 +453,98 @@ def test_worklist_filters_hide_completed_and_accessibility_semantics(sample):
     # Following a card's verify link reveals the task even when filtered or hidden as completed.
     page.locator('nav a[href="#gallery"]').click()
     page.locator("#item-lat-pulldown").get_by_role("link", name="Verify in person").click()
-    expect(verify.locator("article.row:visible")).to_have_count(2)
+    expect(verify.locator("article.row:visible")).to_have_count(1)
+    expect(verify.get_by_role("checkbox", name="Lat pulldown")).to_be_checked()
     expect(hide_done).not_to_be_checked()
+
+
+def test_acceptance_unlocks_only_the_chosen_machine_and_survives_reload(
+    site, tmp_path, monkeypatch
+):
+    inventory = inventory_without_exercises()
+    first = inventory["items"][0]
+    first.pop("stack")
+    first.pop("checks")
+    other = json.loads(json.dumps(first))
+    other.update(id="second-tower", name="Other tower", confidence="uncertain")
+    other["sightings"][0].update(detection_id="studio-2")
+    inventory["items"] = [first, other]
+    (tmp_path / "equipment.json").write_text(json.dumps(inventory))
+    monkeypatch.setenv("PHOTOS_DIR", str(HERE / "sample/photos"))
+    build(tmp_path)
+    site.set_viewport_size({"width": 320, "height": 780})
+    site.goto("/#verify")
+    verify = site.locator("#verify")
+    expect(verify.locator("output")).to_have_text("0 of 2 complete")
+    expect(verify.get_by_text("Read the stack", exact=False).first).to_be_hidden()
+    verify.get_by_role("checkbox", name="Other tower").check()
+    expect(verify.locator("output")).to_have_text("1 of 2 complete")
+    verify.get_by_role("link", name="Review Pin-Loaded Cable Lat Pulldown").first.click()
+
+    profile = site.locator("#checklist")
+    match = profile.get_by_role(
+        "button", name="Accept match for Pin-Loaded Cable Lat Pulldown from Other tower"
+    )
+    expect(match).to_be_visible()
+    expect(profile.locator("article")).not_to_contain_text("Uncertain match")
+    assert "Edit Machine" not in profile.inner_text()
+    profile.get_by_role("checkbox").check()
+    expect(site.locator("#verify-count")).to_have_text("2")
+    match.click()
+    expect(profile.get_by_role("checkbox")).not_to_be_checked()
+    expect(profile.get_by_role("button", name="Needs setup 1", pressed=True)).to_be_visible()
+    expect(profile.get_by_text("Accepted here", exact=True).filter(visible=True)).to_be_visible()
+    expect(profile.get_by_role("button", name="Confirmed 0")).to_be_disabled()
+    expect(site.locator("#verify-count")).to_have_text("3")
+    profile.get_by_role("button", name="Copy as text").click()
+    expect(site.locator("#copy-status")).to_have_text("Checklist copied.")
+    copied = site.evaluate("navigator.clipboard.readText()")
+    assert "Accepted here · Possible match" in copied and "Edit Machine" in copied
+    assert "Other tower" in copied and "Confirmed" not in copied
+    profile.get_by_role("link", name="Check settings").click()
+    expect(verify.locator("h2:visible")).to_have_text(["Profile setup 1"])
+    expect(verify.get_by_role("link", name="Set up Pin-Loaded Cable Lat Pulldown")).to_be_visible()
+    site.emulate_media(media="print")
+    expect(verify.locator("article:visible")).to_have_count(1)
+    expect(verify.locator("article:visible label")).to_have_text("Other tower")
+    site.emulate_media(media="screen")
+    expect(verify.get_by_role("checkbox")).to_have_accessible_name("Other tower")
+    expect(verify.get_by_role("checkbox")).not_to_be_checked()
+    verify.get_by_role("checkbox").check()
+    site.reload()
+    expect(verify.get_by_role("checkbox")).to_be_checked()
+    setup_link = site.url
+    site.locator('nav a[href="#checklist"]').click()
+    profile.get_by_role("button", name="Undo acceptance").click()
+    expect(match).to_be_visible()
+    expect(site.locator("#verify-count")).to_have_text("2")
+    site.goto(setup_link)
+    expect(match).to_be_visible()
+    assert "Edit Machine" not in profile.inner_text()
+    assert site.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_changed_identity_invalidates_acceptance_and_no_active_tasks_is_usable(
+    site, tmp_path, monkeypatch
+):
+    inventory = inventory_without_exercises()
+    first = inventory["items"][0]
+    first.pop("stack")
+    first.update(checks=["Read the dial."], check_kinds={"Read the dial.": "configuration"})
+    inventory["items"] = [first]
+    (tmp_path / "equipment.json").write_text(json.dumps(inventory))
+    monkeypatch.setenv("PHOTOS_DIR", str(HERE / "sample/photos"))
+    build(tmp_path)
+    site.goto("/#verify")
+    expect(site.locator(".no-tasks")).to_be_visible()
+    expect(site.get_by_role("progressbar")).to_have_count(0)
+    site.locator('nav a[href="#checklist"]').click()
+    site.get_by_role("button", name="Accept match").click()
+    site.get_by_role("link", name="Check settings").click()
+    expect(site.get_by_text("Read the dial.")).to_be_visible()
+    edits = {"items": {first["id"]: {"basis": "A different machine is visible behind the seat."}}}
+    (tmp_path / "corrections.json").write_text(json.dumps(edits))
+    build(tmp_path)
+    site.goto("/index.html#checklist")
+    expect(site.get_by_role("button", name="Accept match")).to_be_visible()
+    expect(site.locator("#verify-count")).to_be_hidden()

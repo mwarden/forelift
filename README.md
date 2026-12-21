@@ -17,7 +17,7 @@ uv sync --locked
 uv run build_app --sample --serve
 ```
 
-Open [the preview](http://127.0.0.1:8000/) and stop it with Ctrl+C. Open **Exercise availability** and follow **Lat pulldown** to see how a confirmed exercise can have a tentative catalog match. Try searching for **Power Rack** and then tap the bench in the room photo. Compare the 25 lb dumbbells in the gallery with the checklist. That size is inferred, so the checklist leaves it out.
+Open [the preview](http://127.0.0.1:8000/) and stop it with Ctrl+C. Open **Exercise availability** and follow **Lat pulldown** to see how a confirmed exercise can have a tentative catalog match. Try searching for **Power Rack** and then tap the bench in the room photo. In **Checklist**, try **Needs setup** to see why the inferred 25 lb dumbbells stay out of the weight list. Then open **To review** and accept the sample lat pulldown to reveal its recorded stack range. You can undo that choice.
 
 The [sample inventory](src/gym_equipment/sample/equipment.json) and two original synthetic room images are included. The demo ignores local inventory and corrections. Every build, including the demo, replaces the generated site and summary. Rebuild your own guide before publishing it.
 
@@ -88,7 +88,9 @@ With an existing `equipment.json`, run `uv run identify_equipment --benchmark`. 
 
 Both inventories use the current scoring rules before manual corrections. The benchmark counts distinct MacroFactor entries. **Ready for profile entry** means a confirmed entry has the information needed for its editor. **Need configuration** includes missing weights, settings, and conflicting configurations. Weight-stack coverage includes cable stations and breaks out the **Pin Loaded Machines** category separately.
 
-The report also lists changed or withdrawn matches for the same item, service warnings, and verification tasks by kind. Older inventories may lack condition or exercise data. Legacy questions that combined identification with a stack reading now count as two tasks. Check changed matches against the photos before drawing conclusions about accuracy.
+The report lists changed catalog matches and confidence changes for equipment with shared photo evidence. **No longer listed** flags items whose ID and sightings disappeared. A merge that preserves the sightings does not count as a removal. Review changes against the photos before deciding whether a missing item was a false positive.
+
+The benchmark counts all recorded verification questions, including deferred settings. The guide shows which ones are actionable. Older inventories may lack condition or exercise data. Legacy questions that combined identification with a stack reading now count as two tasks.
 
 For a different gym, start with a fresh inventory. Run the installed commands from a separate working directory with its own `.env` and `PHOTOS_DIR`. Relative photo paths start in that directory. This keeps the two gyms’ inventories, caches, corrections, and sites separate. Use `--benchmark` on subsequent runs with the same photos.
 
@@ -149,13 +151,33 @@ uv run build_app --serve
 
 Either command builds the site offline from the inventory and the photos. The second also starts a localhost preview. Use `--port 8080` for another port. No credentials, hosted database, or frontend build tools are required.
 
-- **Gallery** groups equipment by function and shows stronger identifications first. Search by exercise, equipment name, brand, or MacroFactor entry. Expand **Exercise availability** to see the evidence for each exercise and jump to the equipment that supports it. The list covers representative exercises visible in the photos. An older inventory needs a new identification run to add exercise evidence. Select the full photo to explore nearby equipment or the close-up to enlarge it.
-- **Checklist** follows the app's category and row order. Choose **Confirmed** to plan with equipment supported by clear evidence. **To review** includes probable or possible matches, unresolved stations, and unavailable entries. Probable means one candidate has stronger support. Possible means the evidence leaves competing explanations open. Copy, print, progress, and reset apply to the visible rows. Configuration is shown separately, so a confirmed machine can still have an unknown stack. Several machines can share one app entry, and one plate collection can require separate bumper and conventional plate entries.
-- **Verify in person** separates equipment identity, capabilities, and profile configuration. For example, a medicine ball can be confirmed while its suitability for slams and its weight still need separate checks. The guide keeps accessories without a catalog match in the gallery and skips routine counts and model-number checks. If a stack is unreadable, try **Scan with AI** in the machine editor or inspect the labels yourself.
+### Set up a MacroFactor profile
+
+Start in **Checklist**. Each filter preserves MacroFactor’s category and entry order.
+
+| View | What to do |
+| --- | --- |
+| **Ready** | Enter these items in MacroFactor. The photos support the match and its settings, or you accepted the match and Forelift has the settings. |
+| **Needs setup** | Inspect a close-up or choose **Check settings** for missing weights, stack ranges, quantities, or other settings. |
+| **To review** | Compare tentative matches with their source photos. Unmatched and unavailable equipment also appears here. |
+| **Confirmed** | See all matches backed by clear photo evidence, including those that still need settings. |
+| **All** | Browse the entire checklist in one pass. |
+
+**Accept match** moves a candidate into **Ready** or **Needs setup**. If several machines could supply the same entry, choose the specific machine you checked. Its settings stay separate from the others. The original confidence label stays visible alongside **Accepted here**. Use **Undo acceptance** to return it to review. Checking off a review only records progress.
+
+**Verify in person** opens with **Profile setup** when settings need attention. **Identify equipment** links to candidate entries. **Optional** covers extra capabilities, such as whether a medicine ball is suitable for slams. If a stack is unreadable, try **Scan with AI** in the machine editor or inspect the labels yourself.
+
+The navigation count covers all active questions. Settings for tentative matches stay hidden until you accept them. The local `equipment-summary.md` lists deferred settings separately, including those for equipment that still needs a catalog match or a return to service. Use [corrections](#apply-corrections-without-another-api-call) to record a different match or add verified settings.
+
+### Inspect the photo evidence
+
+**Gallery** groups equipment by function. **Identification** describes the physical object. Each MacroFactor entry has its own match label. **Probable** means one candidate has stronger support. **Possible** means competing explanations remain open. **Unmatched** means the photos do not establish a catalog entry. One plate collection can support both conventional and bumper plate entries with different confidence levels.
+
+Search by equipment name, brand, MacroFactor entry, or exercise. Select the room photo to explore nearby equipment or the close-up to enlarge it. **Exercise availability** lists representative exercises and their supporting equipment when the inventory includes that evidence.
 
 **Equipment condition** appears on cards, in the checklist and its copied text, and in the Markdown summary. “2 seen · 1 marked unavailable” describes the photos. The other unit may still need a check. If all observed units for an entry are marked unavailable, the guide recommends leaving it off. A rebuild can recover explicit out-of-order labels in older inventories. Run identification again for a full condition review.
 
-Each browser saves checklist and verification progress separately for that gym and site address. Unchanged instructions keep their progress across rebuilds. Checking off a task does not edit the inventory or sync to another device.
+**Progress and accepted matches** stay in this browser for the gym and site address. Clipboard and print output follow the visible rows. Progress and **Reset** cover the selected filter, including completed rows hidden by the switch. Reset leaves accepted matches in place. A rebuild invalidates progress when instructions change and clears acceptance if the identification evidence changes. Browser choices never edit the inventory or sync to another device.
 
 The [catalog](src/gym_equipment/catalog.json) records 274 names across 13 app categories reviewed on December 20, 2026. App versions can differ. **Set Qty** appears only for dumbbells and bumper plates, where the editor was verified. **Edit Base Weight** and **Edit Inventory** remain manual follow-ups. Stack ranges use **Range Start**, **Range End**, and **Increment**. Printed units are retained, with approximate conversions labeled separately. Inferred sizes never enter the actionable weight list.
 

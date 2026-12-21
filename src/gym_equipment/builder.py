@@ -176,8 +176,21 @@ def build(settings: Settings, *, sample: bool = False):
                 previous.rename(dest)
             raise
         atomic_text(Path("equipment-summary.md"), report)
+    rows = data["checklist"]
+    needs_setup = sum(r["stage"] == "setup" for r in rows)
+    setup_checks = sum(t["kind"] == "configuration" for t in data["active"])
     print(
         f"Built dist/ and equipment-summary.md · {len(inventory.items)} items · "
-        f"{len(data['checklist'])} entries · {len(data['tasks'])} checks · {len(photos)} public photos"
+        f"{len(rows)} entries · {len(photos)} public photos"
+    )
+    print(
+        f"MacroFactor · {sum(r['stage'] == 'ready' for r in rows)} ready · "
+        f"{needs_setup} {'needs' if needs_setup == 1 else 'need'} setup · "
+        f"{sum(r['stage'] == 'review' for r in rows)} to review"
+    )
+    print(
+        f"Verify in person · {setup_checks} setup {'check' if setup_checks == 1 else 'checks'} · "
+        f"{len(data['active'])} active checks in total · "
+        f"{len(data['tasks']) - len(data['active'])} deferred settings"
     )
     print("Review full photos and crops before publishing. All site images are public when hosted.")

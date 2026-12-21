@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 
 from .guide import checklist, movements
-from .models import CATALOG, Inventory
+from .models import AVAILABILITY, CATALOG, Inventory, Item
 from .settings import atomic_text, ensure_private
 
 
@@ -82,22 +82,62 @@ def _metrics(inventory: Inventory):
     return metrics, confirmed
 
 
-def _match_changes(previous: Inventory, current: Inventory):
-    """Surface reclassifications even if another item still supplies the same catalog entry."""
-    old_items = {i.id: i for i in previous.items}
-    for item in current.items:
-        old = old_items.get(item.id)
-        if old is None or {s.detection_id for s in old.sightings}.isdisjoint(
-            s.detection_id for s in item.sightings
-        ):
+def _matches(item: Item, *, show_level: bool = False) -> str:
+    names = []
+    for match in item.mappings:
+        name = CATALOG[match.catalog_id]["name"]
+        if show_level:
+            name += f" ({item.match_level(match).capitalize()} match)"
+        names.append(name)
+    return ", ".join(sorted(names)) or "unmatched"
+
+
+def _confidence_changes(old: Item, item: Item):
+    """A clear view of the equipment can still have a tentative catalog match."""
+    if old.confidence != item.confidence:
+        before = AVAILABILITY[old.confidence].capitalize()
+        after = AVAILABILITY[item.confidence].capitalize()
+        yield f"Equipment {before} → {after}"
+    matches = {m.catalog_id: m for m in old.mappings}
+    for match in item.mappings:
+        prior = matches.get(match.catalog_id)
+        if prior is None:
             continue
-        before = sorted(CATALOG[m.catalog_id]["name"] for m in old.mappings)
-        after = sorted(CATALOG[m.catalog_id]["name"] for m in item.mappings)
+        name = CATALOG[match.catalog_id]["name"]
+        before = old.match_level(prior).capitalize()
+        after = item.match_level(match).capitalize()
         if before != after:
+            yield f"{name} match {before} → {after}"
+        elif prior.level != match.level:
+            # The equipment identification still caps the tier shown in the guide.
             yield (
-                f"Match changed on {item.id} · {', '.join(before) or 'unmatched'}"
-                f" → {', '.join(after) or 'unmatched'}"
+                f"{name} evidence {prior.level.capitalize()} → {match.level.capitalize()}"
+                f" ({after} match unchanged)"
             )
+
+
+def _match_changes(previous: Inventory, current: Inventory):
+    """Surface changes even if another item still supplies the same catalog entry."""
+    items = {item.id: item for item in current.items}
+    views = {
+        s.detection_id: (item.id, s.photo, s.bbox) for item in current.items for s in item.sightings
+    }
+    for old in previous.items:
+        item = items.get(old.id)
+        if item is None:
+            # Merges and renames retain the original sightings under another ID.
+            if not any(s.detection_id in views for s in old.sightings):
+                matches = _matches(old, show_level=True)
+                yield f"No longer listed · {old.id} · {old.best_photo} · {old.name} · {matches}"
+            continue
+        # A fresh detection pass can reuse the same photo and ordinal for a different object.
+        if not any(views.get(s.detection_id) == (item.id, s.photo, s.bbox) for s in old.sightings):
+            continue
+        before, after = _matches(old), _matches(item)
+        if before != after:
+            yield f"Match changed on {item.id} · {before} → {after}"
+        if changes := list(_confidence_changes(old, item)):
+            yield f"Confidence changed on {item.id} · " + " · ".join(changes)
 
 
 def comparison(previous: Inventory, current: Inventory) -> str:
@@ -112,5 +152,5 @@ def comparison(previous: Inventory, current: Inventory) -> str:
         names = sorted(CATALOG[key]["name"] for key in ids)
         lines.append(f"{label} · " + (", ".join(names) or "none"))
     lines.extend(_match_changes(previous, current))
-    lines.append("Review changed matches against the photos to check accuracy.")
+    lines.append("Review changes against the photos to check accuracy.")
     return "\n".join(lines)
