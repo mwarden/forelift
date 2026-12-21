@@ -198,13 +198,19 @@
                 <div class="details">
                   <div class="item-title">
                     <h3>{{ card.name }}</h3>
-                    <span class="quantity">Qty {{ card.quantity if card.quantity is not none else 'unknown' }}</span>
+                    {% if card.unavailable %}
+                      {{ availability('Unavailable') }}
+                    {% elif not card.condition %}
+                      <span class="quantity">Qty {{ card.quantity if card.quantity is not none else 'unknown' }}</span>
+                    {% endif %}
                   </div>
                   {% if card.brand %}<p class="brand-note">{{ card.brand }}</p>{% endif %}
                   <p class="basis">
+                    {% if card.condition %}Identification · {% endif %}
                     {{ availability(card.availability) }}
                     {% if card.confidence != 'clear' %}{{ card.basis }}{% endif %}
                   </p>
+                  {% if card.condition %}<p class="condition">{{ card.condition }}</p>{% endif %}
                   {{ exercises(card.movements) }}
                   <div class="mapping">
                     <span class="caption">MacroFactor</span>
@@ -264,13 +270,22 @@
           {% for row in checklist|selectattr('category', 'eq', category) %}
             <article class="row" data-copy="{{ row.plain_text }}"
                      data-filter="{{ 'confirmed' if row.availability == 'Confirmed' else 'review' }}">
-              <input id="entry-{{ row.id }}" data-id="{{ row.id }}" type="checkbox" aria-describedby="status-{{ row.id }}">
+              <input id="entry-{{ row.id }}" data-id="{{ row.id }}" type="checkbox"
+                     aria-describedby="status-{{ row.id }}{% if row.warnings %} warning-{{ row.id }}{% endif %}">
               <div class="row-body">
                 <label for="entry-{{ row.id }}">{{ row.name }}</label>
                 <div class="entry-status" id="status-{{ row.id }}">
                   {{ availability(row.availability) }}
+                  {% if row.unavailable and row.availability == 'Unmatched' %}
+                    {{ availability('Unavailable') }}
+                  {% endif %}
                   <span>{{ row.configuration }}</span>
                 </div>
+                {% if row.warnings %}
+                  <div id="warning-{{ row.id }}">
+                    {% for warning in row.warnings %}<p class="condition">{{ warning }}</p>{% endfor %}
+                  </div>
+                {% endif %}
                 {% if row.uncertain and row.basis %}<p class="hint">{{ row.basis }}</p>{% endif %}
                 {% if row.alternatives %}
                   <p class="hint">Also possible &middot; {{ row.alternatives|map(attribute='name')|join(', ') }}</p>

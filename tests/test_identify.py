@@ -114,6 +114,7 @@ def decision(item_id, **changes):
         "duplicate_of": None,
         "reason": "",
         "revision": None,
+        "condition": None,
         "movements": [],
     } | changes
 
@@ -121,11 +122,20 @@ def decision(item_id, **changes):
 @pytest.fixture
 def survey(monkeypatch, tmp_path):
     queue, requests = deque(), []
+    challenge_queue, challenge_requests = deque(), []
     final_queue, final_requests = deque(), []
 
     def handle(request):
         body = json.loads(request.content)
-        if body["text"]["format"]["name"] == "Consistency":
+        if body["text"]["format"]["name"] == "Challenge":
+            challenge_requests.append(body)
+            targets = [
+                json.loads(p["text"]) | {"verdict": "unresolved", "basis": "Obstructed."}
+                for p in body["input"][0]["content"]
+                if p.get("text", "").startswith('{"ref":')
+            ]
+            output = challenge_queue.popleft() if challenge_queue else {"assessments": targets}
+        elif body["text"]["format"]["name"] == "Consistency":
             final_requests.append(body)
             # Existing stage-specific tests leave the item decisions unchanged.
             ids = [
@@ -190,6 +200,8 @@ def survey(monkeypatch, tmp_path):
         second=second,
         final_requests=final_requests,
         final_queue=final_queue,
+        challenge_queue=challenge_queue,
+        challenge_requests=challenge_requests,
     )
 
 
@@ -736,8 +748,11 @@ def test_final_review_recovers_function_without_claiming_a_subtype(survey, tmp_p
             "name": "Seated leg machine",
             "confidence": "probable",
             "basis": "The roller and knee pivot line up with the seat.",
-            "question": "Does the roller resist flexion or extension?",
-            "catalog_level": None,
+            "category": family,
+            "identity_question": "Does the roller resist flexion or extension?",
+            "capability_question": "",
+            "configuration_question": "",
+            "matches": [],
         },
         movements=[
             {
@@ -755,7 +770,8 @@ def test_final_review_recovers_function_without_claiming_a_subtype(survey, tmp_p
     assert not item.mappings and item.movements[0].level == "probable"
     assert item.sightings[0].observed_name == "Seated leg station"
     assert item.sightings[0].observed_confidence == "probable"
-    assert item.checks[0].startswith("Does the roller") and "stack" in item.checks[0]
+    assert item.checks[0].startswith("Does the roller") and "stack" in item.checks[1]
+    assert list(item.check_kinds.values()) == ["identity", "configuration"]
     first, retry = survey.final_requests
     assert first["store"] is False and first["text"]["format"]["strict"]
     assert first["reasoning"]["effort"] == "high"
@@ -788,8 +804,18 @@ def test_final_review_resolves_match_and_preserves_stack_task(survey):
     change = {
         "name": "Lat pulldown",
         "confidence": "clear",
-        "question": "",
-        "catalog_level": "confirmed",
+        "category": "Cable stations",
+        "identity_question": "",
+        "capability_question": "",
+        "configuration_question": "",
+        "matches": [
+            {
+                "catalog_id": candidate["catalog_id"],
+                "level": "confirmed",
+                "views": [key],
+                "basis": "A clip joins the overhead cable to the wide bar.",
+            }
+        ],
         "basis": "A clip joins the overhead cable to the wide bar.",
     }
     row = decision(
@@ -880,8 +906,18 @@ def test_consistency_cannot_discard_readings_or_hide_disagreement(survey):
                             "name": "Fixed dumbbells",
                             "confidence": "clear",
                             "basis": "Two rows of hex weights.",
-                            "question": "",
-                            "catalog_level": None,
+                            "category": "Free weights",
+                            "identity_question": "",
+                            "capability_question": "",
+                            "configuration_question": "",
+                            "matches": [
+                                {
+                                    "catalog_id": "dumbbells",
+                                    "level": "confirmed",
+                                    "views": [ref(a)],
+                                    "basis": "Fixed hex weights.",
+                                }
+                            ],
                         },
                     )
                 ]
@@ -954,3 +990,150 @@ def test_new_exercise_resolves_generic_question_without_a_catalog_match(survey):
     assert len(item.checks) == 1 and item.checks[0].startswith("Read the stack")
     (task,) = guide(result, "Gym", "lb", False, {}, {})["tasks"]
     assert task["priority"] == "Configure equipment"
+
+
+def reviewed_match(key, catalog_id, level="confirmed"):
+    return {
+        "catalog_id": catalog_id,
+        "level": level,
+        "basis": "Bar rests on catches.",
+        "views": [key],
+    }
+
+
+def revised_station(matches, **changes):
+    return {
+        "name": "Incline bench press station",
+        "category": CATEGORY,
+        "confidence": "clear",
+        "basis": "The inclined bench has separate bar catches.",
+        "matches": matches,
+        "identity_question": "",
+        "capability_question": "",
+        "configuration_question": "",
+    } | changes
+
+
+@pytest.mark.parametrize("remap", [True, False])
+def test_revised_identity_replaces_obsolete_mappings_and_editor_tasks(survey, remap):
+    from gym_equipment.guide import checklist
+
+    a = survey.first
+    key = ref(a)
+    old = "seated-plate-loaded-chest-press"
+    new = "incline-bench-press-station"
+    machine = "Plate-loaded machines"
+    scene = {"detections": [station(category=machine)]}
+    mechanics, review = station_review([key], category=machine)
+    choice = review["candidates"][0] | {
+        "catalog_id": old,
+        "level": "probable",
+        "limitations": "The rear bench overlaps.",
+    }
+    review["candidates"] = [
+        choice,
+        choice | {"catalog_id": "seated-plate-loaded-incline-press", "level": "alternative"},
+    ]
+    survey.queue.extend(
+        [scene, scene, {"groups": [group([[key]], old, category=machine)]}, mechanics, review]
+    )
+    matches = [reviewed_match(key, new)] if remap else []
+    survey.final_queue.append({"decisions": [decision(old, revision=revised_station(matches))]})
+    result = survey.run(a)
+    (item,) = result.items
+    assert item.id == old and item.category == CATEGORY and not item.alternatives
+    assert not item.checks and not item.check_kinds
+    assert [m.catalog_id for m in item.mappings] == ([new] if remap else [])
+    if remap:
+        assert item.mappings[0].views == [key]
+    (row,) = checklist(result.items, "lb")
+    assert row["availability"] == ("Confirmed" if remap else "Unmatched")
+    assert "base weight" not in str(row).lower()
+    assert survey.run(a) == result and len(survey.final_requests) == 1
+    assert new in str(survey.final_requests[0]["input"])
+    assert "another-human" not in str(survey.final_requests[0])
+
+
+@pytest.mark.parametrize(
+    "invalid", ["foreign", "duplicate", "unsupported", "alternative", "identity"]
+)
+def test_final_review_retries_invalid_matches_and_preserves_capability_questions(survey, invalid):
+    a = survey.first
+    key = ref(a)
+    scene = {"detections": [station()]}
+    survey.queue.extend([scene, scene, {"groups": [group([[key]])]}])
+    match = reviewed_match(key, "power-rack")
+    change = revised_station(
+        [match],
+        name="Squat rack",
+        capability_question="Are the safety arms removable?",
+        configuration_question="Which pin positions are available?",
+    )
+    bad = {
+        "foreign": {"matches": [match | {"views": ["foreign"]}]},
+        "duplicate": {"matches": [match, match]},
+        "unsupported": {"matches": [match | {"catalog_id": "another-human"}]},
+        "alternative": {"matches": [match, reviewed_match(key, "squat-stand", "alternative")]},
+        "identity": {"identity_question": "Is it actually a squat stand?"},
+    }[invalid]
+    survey.final_queue.extend(
+        {"decisions": [decision("power-rack", revision=x)]} for x in (change | bad, change)
+    )
+    (item,) = survey.run(a).items
+    assert len(survey.final_requests) == 2
+    assert item.mappings[0].level == "confirmed"
+    assert item.checks == [change["capability_question"], change["configuration_question"]]
+    assert [item.check_kind(i) for i in range(2)] == ["capability", "configuration"]
+
+
+def test_final_review_keeps_a_confirmed_mapping_with_a_service_warning(survey):
+    a = survey.first
+    key = ref(a)
+    scene = {"detections": [station(quantity=2)]}
+    survey.queue.extend([scene, scene, {"groups": [group([[key]])]}])
+    notice = {"note": "One rack has a closure sign.", "unavailable_count": 1, "views": [key]}
+    survey.final_queue.extend(
+        {"decisions": [decision("power-rack", condition=c)]}
+        for c in (notice | {"unavailable_count": 3}, notice)
+    )
+    (item,) = survey.run(a).items
+    assert item.condition.unavailable_count == 1 and item.quantity == 2
+    assert not item.unavailable and item.mappings[0].level == "confirmed"
+    assert survey.run(a).items == [item] and len(survey.final_requests) == 2
+
+
+@pytest.mark.parametrize("verdict", ["artifact", "unresolved", "equipment"])
+def test_questionable_object_gets_a_blind_check_and_only_agreed_artifacts_are_removed(
+    survey, verdict
+):
+    a = survey.first
+    key = ref(a)
+    scene = {
+        "detections": [
+            station(name="Possible EZ bar", confidence="uncertain", category="Free weights")
+        ]
+    }
+    found = group(
+        [[key]], "ez-bar", name="Possible EZ bar", confidence="uncertain", category="Free weights"
+    )
+    found["matches"][0]["uncertain"] = True
+    survey.queue.extend([scene, scene, {"groups": [found]}])
+    survey.challenge_queue.append(
+        {
+            "assessments": [
+                {"ref": key, "views": [key], "basis": "Check trim continuity.", "verdict": verdict}
+            ]
+        }
+    )
+    exclude = decision(
+        "ez-bar", action="artifact", reason="Repeated highlights continue across trim."
+    )
+    survey.final_queue.append({"decisions": [exclude]})
+    result = survey.run(a)
+    assert bool(result.items) == (verdict != "artifact")
+    assert len(survey.final_requests) == (1 if verdict == "artifact" else 2)
+    assert "Check trim continuity." in str(survey.final_requests[0]["input"])
+    assert "EZ bar" not in str(survey.challenge_requests[0]) and a.name not in str(
+        survey.challenge_requests[0]
+    )
+    assert survey.run(a) == result and len(survey.challenge_requests) == 1

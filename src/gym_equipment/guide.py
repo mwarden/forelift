@@ -9,13 +9,18 @@ from .models import (
     CATALOG,
     CATEGORIES,
     LEVELS,
-    STACK_CHECK,
     Inventory,
     Item,
     Mapping,
     StackRange,
     Weight,
 )
+
+TASK_LABELS = {
+    "identity": "Identify equipment",
+    "capability": "Check capabilities",
+    "configuration": "Configure equipment",
+}
 
 
 def digest(text: str) -> str:
@@ -158,24 +163,81 @@ def movements(items: list[Item], *, include_sources: bool = True) -> list[dict]:
     return list(by_name.values())
 
 
-def _configuration(item: Item, entry: dict) -> str:
+def _condition(item: Item) -> str:
+    """Show what was observed without assuming unmarked units work."""
+    if not item.condition:
+        return ""
+    seen = f"{item.quantity} seen" if item.quantity else "Total unknown"
+    count = item.condition.unavailable_count
+    marked = f"{count} marked unavailable" if count else "Unavailable count unknown"
+    return f"{seen} · {marked}. {item.condition.note}"
+
+
+def _warnings(items: list[Item]) -> list[str]:
+    return [
+        (f"{item.name} · " if len(items) > 1 else "") + _condition(item)
+        for item in items
+        if item.condition
+    ]
+
+
+def _configuration(item: Item, entry: dict) -> tuple[str, bool]:
+    """Return the editor status and whether all necessary values are known."""
     editor = entry["editor"]
     if editor == "stack_ranges":
-        return "Stack recorded" if item.stack.ranges else "Stack unknown"
+        if not item.stack.ranges:
+            return "Stack unknown", False
+        if item.stack.adjustments:
+            return "Check adjustments", False
+        return "Stack recorded", True
     if editor == "base_weight":
-        return "Starting resistance unknown"
+        return "Starting resistance unknown", False
     if editor == "inventory":
-        return "Options unknown"
+        return "Options unknown", False
     if editor == "toggle":
-        return "Ready"
+        return "Ready", True
     weights = _entry_weights(item, entry)
     if not weights:
-        return "Bar weight unknown" if entry["category"] == "Loadable Bars" else "Weights unknown"
+        if entry["category"] == "Loadable Bars":
+            return "Bar weight unknown", False
+        return "Weights unknown", False
     if any(w.source == "inferred" for w in weights):
-        return "Sizes to verify"
+        return "Sizes to verify", False
     if editor == "weights_with_quantity" and any(w.count is None for w in weights):
-        return "Quantities unknown"
-    return "Weights recorded"
+        return "Quantities unknown", False
+    return "Weights recorded", True
+
+
+def _setup(
+    sources: list[Item], entry: dict, units: str, uncertain: bool
+) -> tuple[str, bool, list[str]]:
+    if sources[0].unavailable:
+        return "Skip for now", False, ["Leave this entry off until service is restored."]
+    if entry["editor"] == "toggle" and uncertain:
+        return "Confirm type first", False, ["Confirm the match before enabling."]
+    variants = [(_configuration(i, entry), instructions(i, entry, units)) for i in sources]
+    (configuration, ready), lines = variants[0]
+    if any(v != variants[0] for v in variants[1:]) or (
+        len(variants) > 1 and entry["editor"] in {"base_weight", "stack_ranges"}
+    ):
+        lines = ["Multiple machines share this entry. Check which configuration to use."]
+        for index, (item, (_, variant)) in enumerate(zip(sources, variants), 1):
+            lines.append(f"{index}. {item.name} · " + " / ".join(variant))
+        return "Multiple configurations", False, lines
+    # A specific setup question can still be outstanding even with recorded
+    # values. Legacy checks without an explicit kind may concern other details.
+    if ready and any("configuration" in item.check_kinds.values() for item in sources):
+        configuration, ready = "Check configuration", False
+        if entry["editor"] == "toggle":
+            lines = ["Confirm the settings on a working unit before enabling."]
+    elif entry["editor"] == "toggle" and all(item.condition for item in sources):
+        lines = ["Enable only if a working unit is available."]
+    return configuration, ready and not uncertain, lines
+
+
+def _match_rank(pair: tuple[Item, Mapping]) -> tuple[bool, int]:
+    item, mapping = pair
+    return item.unavailable, LEVELS.index(_availability(item, mapping))
 
 
 def checklist(items: list[Item], units: str):
@@ -186,37 +248,29 @@ def checklist(items: list[Item], units: str):
     for key, entry in CATALOG.items():
         if key not in by_id:
             continue
-        matches = sorted(by_id[key], key=lambda pair: LEVELS.index(_availability(*pair)))
+        matches = sorted(by_id[key], key=_match_rank)
         level = _availability(*matches[0])
-        # Preserve every source link. Only use configuration evidence from
-        # the strongest matches, so a speculative extra unit cannot override it.
-        sources = [item for item, m in matches if _availability(item, m) == level]
-        variants = [instructions(item, entry, units) for item in sources]
-        lines = variants[0]
-        multiple = any(v != lines for v in variants[1:]) or (
-            len(variants) > 1 and entry["editor"] in {"base_weight", "stack_ranges"}
-        )
-        if multiple:
-            lines = ["Multiple machines share this entry. Check which configuration to use."]
-            for index, (item, variant) in enumerate(zip(sources, variants), 1):
-                lines += [f"{index}. {item.name} · " + " / ".join(variant)]
+        # Keep every link and warning, but never borrow settings from a weaker
+        # match or an out-of-service unit.
+        linked = [item for item, _ in matches]
+        rank = _match_rank(matches[0])
+        sources = [pair[0] for pair in matches if _match_rank(pair) == rank]
+        unavailable = sources[0].unavailable
         uncertain = level != "confirmed"
-        configuration = _configuration(sources[0], entry)
-        if multiple:
-            configuration = "Multiple configurations"
-        if uncertain and entry["editor"] == "toggle":
-            configuration = "Confirm type first"
-            lines = ["Confirm the match before enabling."]
+        configuration, ready, lines = _setup(sources, entry, units, uncertain)
         yield {
             **entry,
             "uncertain": uncertain,
-            "availability": level.capitalize(),
+            "availability": "Unavailable" if unavailable else level.capitalize(),
+            "unavailable": unavailable,
+            "warnings": _warnings(linked),
             "configuration": configuration,
+            "ready": ready,
             "basis": (matches[0][1].basis or sources[0].basis) if uncertain else "",
             "alternatives": _alternatives(sources) if uncertain else [],
-            "movements": movements([item for item, _ in matches]) if uncertain else [],
+            "movements": movements(linked) if uncertain else [],
             "lines": lines,
-            "sources": [{"id": i.id, "name": i.name} for i, _ in matches],
+            "sources": [{"id": i.id, "name": i.name} for i in linked],
         }
     for item in items:
         if not item.mappings and item.category != "Accessories and other":
@@ -226,7 +280,10 @@ def checklist(items: list[Item], units: str):
                 "name": item.name,
                 "uncertain": True,
                 "availability": "Unmatched",
+                "unavailable": item.unavailable,
+                "warnings": _warnings([item]),
                 "configuration": "No catalog entry established",
+                "ready": False,
                 "basis": item.basis,
                 "alternatives": _alternatives([item]),
                 "movements": movements([item]),
@@ -242,6 +299,7 @@ def _movement_text(movement: dict) -> str:
 def _plain_text(row: dict) -> str:
     warning = " (uncertain match)" if row["uncertain"] else ""
     lines = [f"[ ] {row['name']}{warning}"]
+    lines.extend("    " + line for line in row["warnings"])
     lines.extend("    " + line for line in row["lines"])
     lines.append(f"    {row['availability']} · {row['configuration']}")
     if row["basis"]:
@@ -256,7 +314,8 @@ def _plain_text(row: dict) -> str:
 def guide(
     inventory: Inventory, gym: str, units: str, sample: bool, media: dict, photos: dict
 ) -> dict:
-    cards, tasks = [], []
+    cards = []
+    tasks = {kind: [] for kind in TASK_LABELS}
     # Show the best-supported equipment first within each gallery section.
     # Section order follows its strongest item. The checklist keeps catalog order.
     items = sorted(
@@ -270,6 +329,8 @@ def guide(
             "name": item.name,
             "category": item.category,
             "quantity": item.quantity,
+            "condition": _condition(item),
+            "unavailable": item.unavailable,
             "brand": item.brand_model_note,
             "confidence": item.confidence,
             "availability": AVAILABILITY[item.confidence].capitalize(),
@@ -285,25 +346,20 @@ def guide(
         }
         card.update(media.get(item.id, {}))
         cards.append(card)
-        needs_id = (
-            item.confidence != "clear"
-            or not item.mappings
-            or any(m.uncertain for m in item.mappings)
-        )
-        for n, task in enumerate(dict.fromkeys(verify)):
-            tasks.append(
+        for n, task in enumerate(verify):
+            if task in verify[:n]:
+                continue
+            kind = item.check_kind(n)
+            tasks[kind].append(
                 {
                     "id": item.id + "-" + digest(task),
                     "name": item.name,
                     "card_id": item.id,
                     "crop": card["crop"],
                     "text": task,
-                    "priority": "Identify equipment"
-                    if n == 0 and needs_id and task != STACK_CHECK
-                    else "Configure equipment",
+                    "priority": TASK_LABELS[kind],
                 }
             )
-    tasks.sort(key=lambda t: t["priority"] != "Identify equipment")
     rows = list(checklist(items, units))
     for row in rows:
         row["plain_text"] = _plain_text(row)
@@ -315,7 +371,7 @@ def guide(
         "categories": list(dict.fromkeys(i.category for i in items)),
         "cards": cards,
         "movements": movements(items),
-        "tasks": tasks,
+        "tasks": [task for group in tasks.values() for task in group],
         "photos": photos,
         "checklist": rows,
     }
@@ -336,6 +392,9 @@ def summary(data: dict, inventory: Inventory) -> str:
     for category in data["categories"]:
         count = sum(c["category"] == category for c in data["cards"])
         lines.append(f"- {category} — {count}")
+    warnings = [f"- {c['name']} — {c['condition']}" for c in data["cards"] if c["condition"]]
+    if warnings:
+        lines += ["", "## Equipment condition", "", *warnings]
     if data["movements"]:
         lines += ["", "## Exercise availability", ""]
         for movement in data["movements"]:
@@ -348,7 +407,7 @@ def summary(data: dict, inventory: Inventory) -> str:
                 equipment.append(label)
             lines.append("  - Equipment · " + ", ".join(equipment))
     lines += ["", "## Before your visit", ""]
-    for status in ("Confirmed", "Probable", "Possible", "Unmatched"):
+    for status in ("Confirmed", "Probable", "Possible", "Unmatched", "Unavailable"):
         rows = [row for row in data["checklist"] if row["availability"] == status]
         if rows:
             lines += [f"### {status} ({len(rows)})", ""]

@@ -38,22 +38,41 @@ def snapshot(paths: list[Path], keys: list[str]) -> Inventory:
 
 
 def _metrics(inventory: Inventory):
-    rows = list(checklist(inventory.items, "lb"))
+    items = inventory.items
+    # One checklist row per catalog ID, even for multiple machines or camera angles.
+    rows = list(checklist(items, "lb"))
     counts = Counter(r["availability"] for r in rows)
     confirmed = {r["id"] for r in rows if r["availability"] == "Confirmed"}
-    items = inventory.items
+    ready = sum(r["ready"] for r in rows if r["id"] in confirmed)
+    stacks = {key for key in confirmed if CATALOG[key]["editor"] == "stack_ranges"}
+    checks = Counter(
+        item.check_kind(index)
+        for item in items
+        for index, question in enumerate(item.checks)
+        if question not in item.checks[:index]
+    )
+    warnings = sum(item.condition is not None for item in items)
+    recorded_conditions = warnings or any("condition" in i.model_fields_set for i in items)
     metrics = {
         "Inventory items": len(items),
         "Confirmed entries": len(confirmed),
-        "Confirmed pin-loaded machine entries": sum(
-            CATALOG[key]["category"] == "Pin Loaded Machines" for key in confirmed
+        "  Ready for profile entry": ready,
+        "  Need configuration": len(confirmed) - ready,
+        "Confirmed weight-stack entries (including cables)": len(stacks),
+        "  In the Pin Loaded Machines category": sum(
+            CATALOG[key]["category"] == "Pin Loaded Machines" for key in stacks
         ),
         "Probable entries": counts["Probable"],
         "Possible entries": counts["Possible"],
+        "Unavailable entries": counts["Unavailable"],
+        "Items with condition warnings": warnings if recorded_conditions else "not recorded",
         "Items without a catalog match": sum(not i.mappings for i in items),
         "Observed weight values": sum(w.source == "observed" for i in items for w in i.weights),
         "Machines with stack ranges": sum(bool(i.stack.ranges) for i in items),
-        "Verification tasks": sum(len(set(i.checks)) for i in items),
+        "Verification tasks": checks.total(),
+        "  Identity / capability / configuration": " / ".join(
+            str(checks[kind]) for kind in ("identity", "capability", "configuration")
+        ),
     }
     exercises = Counter(m["availability"] for m in movements(items, include_sources=False))
     # Older inventories omit the field. An explicit empty list records a measured zero.
@@ -61,6 +80,24 @@ def _metrics(inventory: Inventory):
     for level in ("Confirmed", "Probable", "Possible"):
         metrics[f"{level} exercises"] = exercises[level] if recorded else "not recorded"
     return metrics, confirmed
+
+
+def _match_changes(previous: Inventory, current: Inventory):
+    """Surface reclassifications even if another item still supplies the same catalog entry."""
+    old_items = {i.id: i for i in previous.items}
+    for item in current.items:
+        old = old_items.get(item.id)
+        if old is None or {s.detection_id for s in old.sightings}.isdisjoint(
+            s.detection_id for s in item.sightings
+        ):
+            continue
+        before = sorted(CATALOG[m.catalog_id]["name"] for m in old.mappings)
+        after = sorted(CATALOG[m.catalog_id]["name"] for m in item.mappings)
+        if before != after:
+            yield (
+                f"Match changed on {item.id} · {', '.join(before) or 'unmatched'}"
+                f" → {', '.join(after) or 'unmatched'}"
+            )
 
 
 def comparison(previous: Inventory, current: Inventory) -> str:
@@ -74,5 +111,6 @@ def comparison(previous: Inventory, current: Inventory) -> str:
     ):
         names = sorted(CATALOG[key]["name"] for key in ids)
         lines.append(f"{label} · " + (", ".join(names) or "none"))
+    lines.extend(_match_changes(previous, current))
     lines.append("Review changed matches against the photos to check accuracy.")
     return "\n".join(lines)

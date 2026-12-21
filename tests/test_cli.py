@@ -80,3 +80,96 @@ def test_benchmark_counts_distinct_exercises_and_marks_legacy_data():
     for level in ("Confirmed", "Probable", "Possible"):
         assert f"{level} exercises · 0 → 1" in report
     assert "Newly confirmed · none" in report
+
+
+def _entry(key, catalog_id, **fields):
+    return {
+        "id": key,
+        "name": key,
+        "category": "Cable stations",
+        "confidence": "clear",
+        "basis": "Visible hardware.",
+        "mappings": [{"catalog_id": catalog_id}],
+        "best_photo": "room.jpg",
+        "sightings": [
+            {
+                "photo": "room.jpg",
+                "detection_id": f"view-{key}",
+                "bbox": {"x": 0, "y": 0, "width": 10, "height": 10},
+            }
+        ],
+    } | fields
+
+
+def _inventory(*items):
+    return Inventory.model_validate({"photos": ["room.jpg"], "items": list(items)})
+
+
+def test_benchmark_separates_profile_readiness_from_stack_category_and_counts_each_row_once():
+    initial = _inventory()
+    rows = [
+        _entry("pulldown", "pin-loaded-cable-lat-pulldown"),
+        _entry("other-pulldown", "pin-loaded-cable-lat-pulldown"),
+        _entry("crossover", "pin-loaded-cable-crossover"),
+        _entry(
+            "leg-press",
+            "pin-loaded-leg-press",
+            category="Selectorized machines",
+            stack={"ranges": [{"start": 10, "end": 180, "increment": 10, "unit": "lb"}]},
+        ),
+        _entry("bike", "bike", category="Cardio"),
+    ]
+    report = comparison(initial, _inventory(*rows))
+    assert "Confirmed entries · 0 → 4" in report
+    assert "Ready for profile entry · 0 → 2" in report
+    assert "Need configuration · 0 → 2" in report
+    assert "Confirmed weight-stack entries (including cables) · 0 → 3" in report
+    assert "In the Pin Loaded Machines category · 0 → 1" in report
+    assert "Machines with stack ranges · 0 → 1" in report
+
+
+def test_benchmark_separates_warning_counts_and_verification_workload():
+    bike = _entry("bike", "bike", category="Cardio", quantity=2, condition=None)
+    issue = {"note": "Out of service.", "views": ["view-bike"], "unavailable_count": 1}
+    one_down = bike | {
+        "condition": issue,
+        "checks": ["Type?", "Type?", "Can it adjust?", "What size?"],
+        "check_kinds": {
+            "Type?": "identity",
+            "Can it adjust?": "capability",
+            "What size?": "configuration",
+        },
+    }
+    report = comparison(_inventory(bike), _inventory(one_down))
+    assert "Confirmed entries · 1 → 1" in report
+    assert "Ready for profile entry · 1 → 0" in report
+    assert "Need configuration · 0 → 1" in report
+    assert "Items with condition warnings · 0 → 1" in report
+    assert "Unavailable entries · 0 → 0" in report
+    assert "Verification tasks · 0 → 3" in report
+    assert "Identity / capability / configuration · 0 / 0 / 0 → 1 / 1 / 1" in report
+
+    all_down = bike | {"condition": issue | {"unavailable_count": 2}}
+    report = comparison(_inventory(one_down), _inventory(all_down))
+    assert "Ready for profile entry · 0 → 0" in report
+    assert "Need configuration · 1 → 0" in report
+    assert "Unavailable entries · 0 → 1" in report
+
+
+def test_benchmark_reports_reassignments_and_cleared_matches_with_common_evidence():
+    first = _entry("front", "seated-plate-loaded-chest-press")
+    rear = _entry("rear", "seated-plate-loaded-chest-press", confidence="probable")
+    previous = _inventory(first, rear)
+    remapped = _entry("rear", "incline-bench-press-station", confidence="probable")
+    report = comparison(previous, _inventory(first, remapped))
+    assert "Newly confirmed · none" in report and "No longer confirmed · none" in report
+    assert (
+        "Match changed on rear · Seated Plate-Loaded Chest Press → Incline Bench Press Station"
+        in report
+    )
+    report = comparison(previous, _inventory(first, rear | {"mappings": []}))
+    assert "Match changed on rear · Seated Plate-Loaded Chest Press → unmatched" in report
+
+    # A reused item ID after a new detection is insufficient to claim a remap.
+    remapped["sightings"][0]["detection_id"] = "unrelated"
+    assert "Match changed on" not in comparison(previous, _inventory(first, remapped))

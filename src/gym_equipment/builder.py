@@ -41,6 +41,12 @@ def corrected(inventory: Inventory, changes: Corrections) -> Inventory:
             values["best_detection_id"] = ""
         if "mappings" in patch and "alternatives" not in patch:
             values["alternatives"] = []
+        if "checks" in patch and "check_kinds" not in patch:
+            values["check_kinds"] = {
+                text: kind
+                for text, kind in original.check_kinds.items()
+                if isinstance(patch["checks"], list) and text in patch["checks"]
+            }
         corrected_item = Item.model_validate(values | patch)
         if "sightings" in patch:
             # Corrections can change geometry, but cannot silently transfer it to a new view.

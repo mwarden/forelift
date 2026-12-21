@@ -304,12 +304,22 @@ def _slug(name: str, ids: list[str] | set[str]):
     return "-".join(sorted(ids)) or re.sub("[^a-z0-9]+", "-", name.lower()).strip("-") or "item"
 
 
-def apply_readings(item: Item, views: list[Observation], question: str):
+def apply_readings(
+    item: Item,
+    views: list[Observation],
+    question: str,
+    capability: str = "",
+    configuration: str = "",
+):
     """Rebuild configuration and identity checks without losing measurement conflicts."""
     item.checks = []
     item.weights = _weights(views, item.checks)
     item.stack = _stack(views, item.checks)
-    item.checks = list(dict.fromkeys(item.default_checks(question) + item.checks))
+    kinds = item.profile_checks(question, capability, configuration)
+    for task in item.checks:
+        kinds[task] = "configuration"
+    item.check_kinds = kinds
+    item.checks = list(kinds)
 
 
 def _item(
@@ -325,10 +335,16 @@ def _item(
         mappings = []
         if match := review.primary:
             mappings.append(
-                Mapping(catalog_id=match.catalog_id, level=match.level, basis=match.basis)
+                Mapping(
+                    catalog_id=match.catalog_id,
+                    level=match.level,
+                    basis=match.basis,
+                    views=match.views,
+                )
             )
         alternatives = [
-            Candidate(catalog_id=c.catalog_id, basis=c.basis) for c in review.alternatives
+            Candidate(catalog_id=c.catalog_id, basis=c.basis, views=c.views)
+            for c in review.alternatives
         ]
         question = (
             review.question if not review.primary or review.primary.level != "confirmed" else ""
@@ -420,7 +436,7 @@ def trim_redundant_checks(items: list[Item]):
     confirmed = {
         m.catalog_id
         for item in items
-        if item.confidence == "clear"
+        if item.confidence == "clear" and not item.unavailable
         for m in item.mappings
         if not m.uncertain
     }
@@ -430,6 +446,8 @@ def trim_redundant_checks(items: list[Item]):
         # its card, and keep checks for alternate exercises or distinct loads.
         if (
             item.mappings
+            and not item.condition
+            and "capability" not in item.check_kinds.values()
             and all(m.uncertain and m.catalog_id in confirmed for m in item.mappings)
             and all(m.key in exercises for m in item.movements)
             and not (
@@ -441,3 +459,4 @@ def trim_redundant_checks(items: list[Item]):
             )
         ):
             item.checks = []
+            item.check_kinds = {}

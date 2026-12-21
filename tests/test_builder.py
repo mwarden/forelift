@@ -8,7 +8,16 @@ from pydantic import ValidationError
 from gym_equipment.builder import HERE, Corrections, build, corrected
 from gym_equipment.guide import checklist, facts
 from gym_equipment.imaging import crop_image, load_image
-from gym_equipment.models import Box, Inventory, Mapping, Sighting, Stack, StackRange, Weight
+from gym_equipment.models import (
+    STACK_CHECK,
+    Box,
+    Inventory,
+    Mapping,
+    Sighting,
+    Stack,
+    StackRange,
+    Weight,
+)
 from gym_equipment.settings import Settings
 
 
@@ -258,11 +267,63 @@ def test_correction_resolves_alternatives_and_a_missing_stack(demo):
     assert demo.items[0].alternatives
 
 
-def test_unmatched_machine_gets_one_combined_check(demo):
+def test_unmatched_machine_separates_identity_and_stack_checks(demo):
     item = demo.items[0]
     item.category = "Selectorized machines"
     item.mappings = []
     item.stack = Stack()
     item.quantity = None
-    (question,) = item.default_checks("Is there a knee pad?")
-    assert question.startswith("Is there a knee pad?") and "stack start" in question
+    question, stack = item.default_checks("Is there a knee pad?")
+    assert question == "Is there a knee pad?" and "stack start" in stack
+
+
+def test_legacy_combined_check_is_split_for_the_guide_and_benchmark(demo):
+    raw = demo.model_dump(exclude_computed_fields=True)
+    first = raw["items"][0]
+    first.pop("check_kinds")
+    first.update(
+        category="Selectorized machines",
+        mappings=[],
+        stack={},
+        checks=["Is there a knee pad? " + STACK_CHECK],
+    )
+    item = Inventory.model_validate(raw).items[0]
+    assert item.checks == ["Is there a knee pad?", STACK_CHECK]
+    assert [item.check_kind(i) for i in range(2)] == ["identity", "configuration"]
+
+
+def test_legacy_service_notice_survives_repeated_views_and_can_be_cleared(demo):
+    raw = demo.model_dump(exclude_computed_fields=True)
+    row = raw["items"][0]
+    row.pop("condition")
+    row.update(quantity=2, basis="Two towers. One tower is marked out of order.")
+    view = row["sightings"][0]
+    view["observed_name"] = "Tower — out of order"
+    row["sightings"].append(view | {"detection_id": "second-view"})
+    inventory = Inventory.model_validate(raw)
+    item = inventory.items[0]
+    assert item.condition.unavailable_count == 1 and not item.unavailable
+    assert len(item.condition.views) == 2
+    fixed = corrected(inventory, Corrections(items={item.id: {"condition": None}}))
+    assert Inventory.model_validate_json(fixed.model_dump_json()).items[0].condition is None
+    assert item.condition
+    for s in row["sightings"]:
+        s["observed_name"] = "Tower not marked out of order"
+    row["basis"] = "Two working towers."
+    assert Inventory.model_validate(raw).items[0].condition is None
+
+
+def test_manual_conditions_and_questions_must_belong_to_the_right_item(demo):
+    item = demo.items[0]
+    issue = {"note": "Out of service.", "unavailable_count": 1, "views": [item.best.detection_id]}
+    for patch in (
+        {"condition": issue | {"views": ["foreign"]}},
+        {"condition": issue | {"unavailable_count": 2}},
+        {"check_kinds": {"Does another station adjust?": "capability"}},
+    ):
+        with pytest.raises(ValidationError):
+            corrected(demo, Corrections(items={item.id: patch}))
+    question = item.checks[0]
+    item.check_kinds = {question: "identity"}
+    repaired = corrected(demo, Corrections(items={item.id: {"checks": []}}))
+    assert not repaired.items[0].check_kinds

@@ -6,6 +6,7 @@
   --mint: #e2f1e9;
   --lime: #c6ff68;
   --amber: #874000;
+  --amber-light: #ffedd1;
   --paper: #f5f7f4;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   font: 100%/1.48 var(--sans);
@@ -91,7 +92,7 @@ nav a[aria-current] { color: var(--accent); border-color: currentColor; }
   font: 600 .82rem var(--sans);
   letter-spacing: normal;
 }
-nav .count, .badge { background: #ffedd1; color: var(--amber); }
+nav .count, .badge { background: var(--amber-light); color: var(--amber); }
 .heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .85rem; margin: clamp(1.4rem, 3.5vw, 2.9rem) 0 1.25rem; }
 #result-count { color: var(--muted); font-size: .95rem; font-variant-numeric: tabular-nums; }
 #exercise-guide { background: white; border: 1px solid #c3dbce; border-radius: .75rem; margin-bottom: .85rem; }
@@ -230,6 +231,16 @@ select { padding-right: 2.5rem; appearance: none; text-overflow: ellipsis; }
 .badge { display: inline-block; border-radius: .4rem; font-size: .8rem; font-weight: 600; padding: .15em .5em; margin-right: .2rem; }
 .availability[data-status="Confirmed"] { background: var(--mint); color: var(--accent); }
 .availability[data-status="Unmatched"] { background: var(--paper); color: var(--muted); }
+.availability[data-status="Unavailable"] { flex-shrink: 0; }
+.condition {
+  margin-top: .6rem;
+  padding: .42rem .7rem;
+  border-left: 3px solid currentColor;
+  color: var(--amber);
+  background: var(--amber-light);
+  font-size: .94rem;
+  font-variant-numeric: tabular-nums;
+}
 .alternatives { color: var(--muted); font-size: .92rem; }
 .alternatives .caption { color: var(--amber); margin-top: .75rem; }
 .alternatives p + p { margin-top: .36rem; }

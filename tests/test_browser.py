@@ -208,6 +208,65 @@ def test_alternative_match_is_searchable_without_adding_an_entry(site, tmp_path,
     expect(checklist.get_by_text("Also possible · Seated Cable Row")).to_be_visible()
 
 
+def test_condition_notices_filters_copy_and_capability_progress(site, tmp_path, monkeypatch):
+    sample = HERE / "sample"
+    inventory = json.loads((sample / "equipment.json").read_text())
+    items = {item["id"]: item for item in inventory["items"]}
+    question = "Does the pull-up bar have neutral grips?"
+    items["power-rack"].update(
+        quantity=2,
+        condition={
+            "note": "One rack is taped off.",
+            "unavailable_count": 1,
+            "views": ["strength-1"],
+        },
+        checks=[question],
+        check_kinds={question: "capability"},
+    )
+    items["flat-bench"]["condition"] = {
+        "note": "Out of service.",
+        "unavailable_count": 1,
+        "views": ["strength-2"],
+    }
+    (tmp_path / "equipment.json").write_text(json.dumps(inventory))
+    monkeypatch.setenv("PHOTOS_DIR", str(sample / "photos"))
+    build(tmp_path)
+    site.set_viewport_size({"width": 320, "height": 720})
+    site.goto("/")
+    notice = "2 seen · 1 marked unavailable. One rack is taped off."
+    rack = site.locator("#item-power-rack")
+    expect(rack.get_by_text(notice)).to_be_visible()
+    expect(site.locator("#item-flat-bench").get_by_text("Unavailable", exact=True)).to_be_visible()
+    assert site.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    rack.get_by_role("link", name="Verify in person").click()
+    expect(site.locator("#verify h2")).to_have_text(
+        ["Identify equipment 1", "Check capabilities 1", "Configure equipment 1"]
+    )
+    task = site.get_by_role("checkbox", name="Squat rack")
+    expect(task).to_have_accessible_description(question)
+    task.check()
+    site.reload()
+    expect(task).to_be_checked()
+    site.locator('nav a[href="#checklist"]').click()
+    site.get_by_role("button", name="Confirmed 4").click()
+    expect(site.get_by_role("checkbox", name="Power Rack")).to_have_accessible_description(
+        f"Confirmed Ready {notice}"
+    )
+    site.get_by_role("button", name="Copy as text").click()
+    expect(site.locator("#copy-status")).to_have_text("Checklist copied.")
+    text = site.evaluate("navigator.clipboard.readText()")
+    assert notice in text and "Flat Bench" not in text
+    site.get_by_role("button", name="To review 2").click()
+    site.get_by_role("button", name="Copy as text").click()
+    expect(site.locator("#copy-status")).to_have_text("Checklist copied.")
+    text = site.evaluate("navigator.clipboard.readText()")
+    assert "1 seen · 1 marked unavailable. Out of service." in text
+    assert "Enable" not in text and "Power Rack" not in text
+    assert site.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    site.emulate_media(media="print")
+    expect(site.locator("#checklist .condition:visible")).to_have_count(1)
+
+
 def inventory_without_exercises():
     inventory = json.loads((HERE / "sample/equipment.json").read_text())
     for item in inventory["items"]:
