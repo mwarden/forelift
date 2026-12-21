@@ -98,14 +98,16 @@ Budget for two full-photo requests per unique uncached image, **up to nine indep
 
 The command reports cache hits, token usage, and estimated charges per stage. Estimates use the [default model's standard rates](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and may differ from your bill. Other models report usage without a price estimate.
 
-**Two real gyms cost about $19 each** with the default settings (`gpt-6.3-astra`, concurrency 3). Both estimates include one consistency retry and predate the independent visual check and revised final review. The nine-photo gym had more sightings than the twelve-photo gym, so photo count alone was a poor predictor of cost.
+**Processing each of two real gyms cost an estimated $20** with the default settings (`gpt-6.3-astra`, concurrency 3). The nine-photo gym had more sightings than the twelve-photo gym, so photo count alone was a poor predictor of cost.
 
-| Gym | Photos | Sightings | Station reviews | Final items | API requests | Estimated cost | Per photo |
+| Gym | Photos | Sightings | Station reviews | Final items | API requests | Full estimate | Per photo |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| First | 9 | 183 | 30 | 72 | 122 | $19.36 | $2.15 |
-| Second | 12 | 119 | 32 | 57 | 163 | $19.45 | $1.62 |
+| First | 9 | 183 | 30 | 71 | 127 | $20.17 | $2.24 |
+| Second | 12 | 119 | 32 | 57 | 166 | $20.22 | $1.68 |
 
-**First gym.** The initial run cost about $17.51 for 116 requests. After the consistency review was added, a benchmark run reused all 116 saved responses and spent another $1.84 on six requests. The table combines both runs. Totals use the stage estimates before rounding to cents.
+These full estimates combine the original cost of the reused stages with the latest visual checks and consistency review. They exclude superseded reviews and include one consistency retry per gym. The latest benchmarks alone cost **$2.65 and $2.33**, respectively. Totals use the stage estimates before rounding to cents.
+
+**First gym.** The benchmark reused 116 responses and made 11 new requests. The independent visual check examined 17 questionable items across five batches.
 
 | Stage | API requests | Input tokens | Output tokens | Estimated cost |
 | --- | ---: | ---: | ---: | ---: |
@@ -115,10 +117,11 @@ The command reports cache hits, token usage, and estimated charges per stage. Es
 | Cross-photo merge | 4 | 197,710 | 29,666 | $2.72 |
 | Station mechanics | 30 | 112,664 | 12,467 | $1.40 |
 | Catalog comparison | 30 | 336,950 | 10,321 | $2.61 |
-| Consistency review | 6 | 175,919 | 17,553 | $1.84 |
-| **Total** | **122** | **1,141,897** | **275,923** | **$19.36** |
+| Independent visual check | 5 | 46,265 | 1,620 | $0.43 |
+| Consistency review | 6 | 224,187 | 20,725 | $2.22 |
+| **Total** | **127** | **1,236,430** | **280,715** | **$20.17** |
 
-**Second gym.** A single run processed all twelve photos without local cache hits. It included 19 focused inspections of markings. Neither gym produced readable weight values or complete stack ranges.
+**Second gym.** The benchmark reused 158 responses and made eight new requests. The independent visual check examined 11 questionable items across three batches. Neither gym produced readable weight values or complete stack ranges.
 
 | Stage | API requests | Input tokens | Output tokens | Estimated cost |
 | --- | ---: | ---: | ---: | ---: |
@@ -129,8 +132,9 @@ The command reports cache hits, token usage, and estimated charges per stage. Es
 | Cross-photo merge | 3 | 181,038 | 24,297 | $2.38 |
 | Station mechanics | 32 | 115,614 | 19,531 | $1.71 |
 | Catalog comparison | 32 | 354,434 | 19,024 | $3.07 |
-| Consistency review | 5 | 140,237 | 13,741 | $1.56 |
-| **Total** | **163** | **1,200,340** | **263,085** | **$19.45** |
+| Independent visual check | 3 | 30,390 | 882 | $0.28 |
+| Consistency review | 5 | 184,749 | 21,303 | $2.05 |
+| **Total** | **166** | **1,275,242** | **271,529** | **$20.22** |
 
 An earlier version processed the first gym's photos for an estimated **$8.22 across 36 requests**, including two rejected merge responses. That version lacked regional surveys, individual station reviews, and the final consistency review. The cost per photo varies with resolution, equipment density, overlap between views, and retries.
 
