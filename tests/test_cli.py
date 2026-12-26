@@ -43,6 +43,10 @@ def test_commands(tmp_path, monkeypatch):
 
     assert "--audit-only" in invoke("identify_equipment", "--help").stdout
     assert "--sample" in invoke("build_app", "--help").stdout
+    result = invoke("serve_app")
+    assert result.returncode == 2
+    assert "No dist/index.html. Run build_app first." in result.stderr
+    assert invoke("serve_app", "--port", "65536").returncode == 2
     result = invoke("identify_equipment", "--dry-run", "--limit", "1")
     assert result.returncode == 0
     assert "a.HEIC" in result.stdout and "b.webp" not in result.stdout

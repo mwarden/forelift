@@ -8,6 +8,12 @@ Search by exercise or equipment name, see the corresponding MacroFactor entry, o
 
 ![Sample guide showing a highlighted flat bench and squat rack with close-ups](docs/gallery.webp)
 
+## Preview the existing guide
+
+Run `./serve` from the project root to preview the site already in `dist/`. It uses `python3` and skips the build. Open the localhost link printed in your terminal and press Ctrl+C to stop the server.
+
+Use `./serve --port 8080` to choose another port. To regenerate the guide and preview it in one step, run `uv run build_app --serve`.
+
 ## Try the demo without an API key
 
 Run commands from the project root with Python 3.12 or later and [uv](https://docs.astral.sh/uv/getting-started/installation/).
@@ -149,7 +155,7 @@ uv run build_app
 uv run build_app --serve
 ```
 
-Either command builds the site offline from the inventory and the photos. The second also starts a localhost preview. Use `--port 8080` for another port. No credentials, hosted database, or frontend build tools are required.
+Either command builds the site offline from the inventory and the photos. The second also starts a localhost preview. Use `--port 8080` for another port. Use `./serve` to preview an existing build. No credentials, hosted database, or frontend build tools are required.
 
 ### Set up a MacroFactor profile
 

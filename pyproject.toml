@@ -17,6 +17,7 @@ dependencies = [
 [project.scripts]
 identify_equipment = "gym_equipment.cli:identify_equipment"
 build_app = "gym_equipment.cli:build_app"
+serve_app = "gym_equipment.preview:serve_app"
 
 [dependency-groups]
 dev = ["pytest>=9,<10", "ruff>=0.14,<1", "playwright>=1.57,<2"]

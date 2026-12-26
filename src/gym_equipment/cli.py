@@ -2,13 +2,12 @@
 
 import argparse
 import logging
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from .imaging import EXTENSIONS
+from .preview import DEFAULT_PREVIEW_PORT, preview_port, serve_dist
 from .settings import Settings, atomic_text, configured_keys, ensure_private, resolve_key
 
 
@@ -132,22 +131,20 @@ def build_app():
         action="store_true",
         help="Build the included synthetic demo instead of local inventory",
     )
-    parser.add_argument("--serve", action="store_true", help="Preview the built site on localhost")
+    parser.add_argument("--serve", action="store_true", help="Start a local preview after building")
     parser.add_argument(
-        "--port", type=positive, default=8000, help="Local preview port (default 8000)"
+        "--port",
+        type=preview_port,
+        default=DEFAULT_PREVIEW_PORT,
+        help="Local preview port (default %(default)s)",
     )
     args = parser.parse_args()
 
     def run():
         from .builder import build
 
-        if args.port > 65535:
-            raise ValueError("Choose a port from 1 to 65535.")
         build(Settings() if args.sample else Settings.load(), sample=args.sample)
         if args.serve:
-            handler = partial(SimpleHTTPRequestHandler, directory=str(Path("dist").resolve()))
-            with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
-                print(f"Preview at http://127.0.0.1:{args.port}/ (Ctrl+C to stop)", flush=True)
-                server.serve_forever()
+            serve_dist(args.port)
 
     execute(parser, run)
