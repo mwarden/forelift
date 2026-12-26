@@ -48,9 +48,6 @@
   --overlay-selected-stroke: #b8ff3b;
   --overlay-selected-fill: rgba(184, 255, 59, 0.14);
   --overlay-selected-fill-strong: rgba(184, 255, 59, 0.24);
-  --overlay-hotspot-stroke: #ffffff;
-  --overlay-hotspot-fill: rgba(255, 255, 255, 0.08);
-  --overlay-hotspot-hover: rgba(255, 255, 255, 0.25);
   --overlay-shadow: drop-shadow(0 0 2px #0f172a);
 
   /* Typography */
@@ -717,8 +714,10 @@ dialog::backdrop { background: var(--surface-scrim); }
 .enlarged { width: min(38rem, 85vw); object-fit: contain; }
 .hotspot {
   cursor: pointer;
-  fill: var(--overlay-hotspot-fill);
-  stroke: var(--overlay-hotspot-stroke);
+  /* Unselected regions still respond to clicks and taps. */
+  pointer-events: visible;
+  fill: none;
+  stroke: none;
   stroke-width: 2;
 }
 .hotspot.selected {
@@ -757,7 +756,6 @@ button.danger {
 }
 
 @media (hover: hover) {
-  .hotspot:hover:not(.selected) { fill: var(--overlay-hotspot-hover); }
   #exercise-guide summary:hover { background: var(--brand-tint-hover); }
   a:hover {
     color: var(--brand-primary-hover);
